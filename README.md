@@ -6,6 +6,17 @@
 
 预览基于实际窗口截图，项目、标签、代码和对话已替换为演示内容。
 
+## Install with a Herdr agent
+
+Copy this prompt into an agent running in Herdr.
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout from https://github.com/Atoooooooon/herdr-rail/tree/main
+Use RECIPE.md and include the matching theme, layout SVG, all ten mods and scoped shortcuts. Preserve existing layouts and key bindings. Check the Review CLI dependency before activation.
+```
+
+[Layout recipe](RECIPE.md) · [Herdr Community](https://herdr.dev/layouts/) · [Credits](NOTICE)
+
 ## 在新电脑恢复
 
 1. 安装 Herdr 并启动一次，确认终端能运行 `herdr-app`、`hc` 和 `node`（20 或更新版本）。目前在 macOS 上验证。
