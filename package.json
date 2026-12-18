@@ -1,0 +1,9 @@
+{
+  "name": "herdr-rail",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./tests/register.mjs --test",
+    "check": "for m in mods/*; do herdr-app check \"$m\" || exit 1; done"
+  }
+}

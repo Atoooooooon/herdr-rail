@@ -1,0 +1,5 @@
+{
+  "layout:herdr-rail-asks": {
+    "cmd-shift-a": "rail-tabs.toggle"
+  }
+}
