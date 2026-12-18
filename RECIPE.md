@@ -1,25 +1,29 @@
-# Herdr Rail
+# Herdr Glass Rail
 
-A slim sidebar for spaces and nested agents, with optional inline answers beside the terminal.
+A complete dark Herdr workspace. A compact agent tree sits beside a framed terminal and a dock for questions, diffs and files.
 
-![Herdr Rail](preview.png)
+![Herdr Glass Rail](preview.png)
 
 ## What you see
 
-A dark gradient surrounds translucent graphite cards with 10 px gaps and 16 px corners. The left column starts at 44 px. Space initials sit above the agent tree. Parent logos are 16 px and indented children are 13 px with a 17 px selection tile. The work column has a 42 px tab strip, framed terminals, an optional right panel and a 30 px status row. Text follows Herdr’s UI font and Atom One Dark colors.
+Graphite fills the window behind charcoal cards with 10 px gaps, 16 px corner radii and subtle light borders. The rail starts at 44 px. A 46 px brand row sits above colored space initials, an agent tree and a 97 px footer. The right column contains a 42 px tab strip, terminal panes and a 30 px status bar. The dock starts at 480 px and resizes from 280 to 900 px. Use 14 px MesloLGM Nerd Font Mono with 1.12 line height and the included terminal palette.
 
 ## How it behaves
 
-Click an initial to switch spaces and a logo to focus a terminal. Hover for a label. Double-click a parent to hide or show its children. Three stacked logos mark a folded group. Preserve the fold state when changing width. Use 3 px theme-colored dots for working, blocked and done on the parent’s left and child’s right. Idle has no dot. The expanded view restores names and grouping. In the optional variant open Asks from the tab strip or Cmd-Shift-A. Pick an option or submit custom text with Enter.
+Select a space by its initial. Hover an agent to read its name and click to focus. Double-click a parent to fold or unfold its children. Show stacked logos for folded children and preserve the fold state at either width. Parents have 16 px logos, children have 13 px logos in 17 px selection tiles with short tree connectors. Working, blocked and done use 3 px theme-colored dots on the left for parents and right for children. Idle is unmarked.
+
+The palette opens Appearance with seven backgrounds, opacity levels and pane header and notification choices. Side panels remember their state per space. Cmd-Shift-A toggles Asks. Cmd-Shift-G toggles Review. A waiting question updates the badge. In Asks, select an option or type a reply and press Enter. The Review tree and diff follow the active local repository.
 
 ## Built from
 
-Use a root row with sidebar and work columns. Put rail-chrome above the lists and below them with footer set to true. Mount rail-spaces and rail-agents in sidebar-lists. Use tabs or rail-tabs, a work-body row with active pane and panel-body stack, then workspace-status. Use shipped pane, files and changes modules. The optional stack also includes rail-asks. Keep the asks node ID. Use layout.resize, space.select, pane.focus, agents(), terminals(), shared state and the existing program icons. Git and hc supply space metadata. The optional engine reads hc output, can invoke Claude or Codex for prose and can log decisions locally.
+Install layouts/herdr-glass-rail.json and its SVG, the matching JSON under themes, the scoped shortcuts and all ten glass-rail modules. The root row holds sidebar and work columns. Mount chrome at the top and again with footer enabled. Place spaces and agents inside sidebar-lists. The work column holds tabs, work-body and status. In work-body put an active pane beside the panel-body stack with shipped files, review and asks. The default header uses Herdr pane. The bg module controls wallpapers and can switch to the custom pane and toast modules.
+
+Use layout.resize, space.select, pane.focus, layout.select, agents(), terminals() and shared state. Both Asks modules use matching state helpers. Git and hc supply local metadata and terminal input. Review talks to the local jin.review daemon. The optional classifier can run Claude or Codex. See NOTICE for Glass art, icons and inherited code.
 
 ## Watch out
 
-Width below 160 px activates the rail. Allow space for macOS window controls. Keep one Asks engine active. Codex can remain working with an Action Required title. Read a complete queued menu locally, check the highlighted option after each move and stop on changes. A paste goes to the live terminal. Concurrent terminal input can interfere. Leave unfamiliar screens to Open terminal.
+Widths under 160 px activate compact navigation. Reserve macOS window control space. Keep panel IDs independent of plugin folder names. A working Codex process can have a queued question. Validate its title, address, turn, menu and highlighted choice before delivery. Stop on an unfamiliar prompt or existing draft. A concurrent terminal write can interfere. The Review CLI and font are separate dependencies.
 
 ## Done when
 
-Check each module with herdr-app check, switch to each layout and inspect herdr-app status. Confirm idle and active logos, child indentation, double-click folding and width changes. Run npm test. In the optional layout verify a real queued question appears with buttons, submit one answer and confirm the queue clears. Check a changed question never gets the earlier selection.
+Run npm test and npm run check. Install in a clean Herdr home and verify repeated installation preserves unrelated shortcuts. Confirm the app reports no errors. Check the wallpaper, rail, child folding, pane headers, dock and status strip. Verify a free-text prompt and a menu in Asks. Confirm Review displays a local diff and a new question leaves the current panel selected.

@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { wizardOn, declinedOn } from "../mods/rail-asks/state.js";
-import { parseLastMessage, parseScreen } from "../mods/rail-tabs/parse.js";
+import { wizardOn, declinedOn } from "../mods/glass-rail-asks/state.js";
+import { parseLastMessage, parseScreen } from "../mods/glass-rail-tabs/parse.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 

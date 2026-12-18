@@ -3,13 +3,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-test("mods/rail-asks/state.js and mods/rail-tabs/state.js are identical", () => {
-  const a = fs.readFileSync(new URL("../mods/rail-asks/state.js", import.meta.url), "utf8");
-  const b = fs.readFileSync(new URL("../mods/rail-tabs/state.js", import.meta.url), "utf8");
+test("mods/glass-rail-asks/state.js and mods/glass-rail-tabs/state.js are identical", () => {
+  const a = fs.readFileSync(new URL("../mods/glass-rail-asks/state.js", import.meta.url), "utf8");
+  const b = fs.readFileSync(new URL("../mods/glass-rail-tabs/state.js", import.meta.url), "utf8");
   assert.equal(a, b);
 });
 
 test("parse.js imports nothing from Herdr", () => {
-  const src = fs.readFileSync(new URL("../mods/rail-tabs/parse.js", import.meta.url), "utf8");
+  const src = fs.readFileSync(new URL("../mods/glass-rail-tabs/parse.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /from "herdr"/);
 });

@@ -3,9 +3,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import Asks from "../mods/rail-asks/main.js";
-import { Engine } from "../mods/rail-tabs/engine.js";
-import { readState, update } from "../mods/rail-asks/state.js";
+import Asks from "../mods/glass-rail-asks/main.js";
+import { Engine } from "../mods/glass-rail-tabs/engine.js";
+import { readState, update } from "../mods/glass-rail-asks/state.js";
 import { resetHerdr } from "./herdr-stub.mjs";
 
 const H = globalThis.__herdr;

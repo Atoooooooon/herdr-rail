@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseQueue, reply } from "../mods/rail-asks/queue.js";
+import { parseQueue, reply } from "../mods/glass-rail-asks/queue.js";
 
 const screen = (selected = 1, title = "Which\n  color?") => [
   "• Queued follow-up inputs", "", "  " + title, "",
@@ -57,7 +57,7 @@ test("custom answer uses one status-guarded paste", async () => {
   assert.deepEqual(sim.actions, [["send","--if","working","--","t1","--自定义"]]);
 });
 
-import Asks from "../mods/rail-asks/main.js";
+import Asks from "../mods/glass-rail-asks/main.js";
 test("double click starts one delivery and stale cards cannot restart it", () => {
   const view = new Asks();
   view.queues = new Map([[ask.id,ask]]);

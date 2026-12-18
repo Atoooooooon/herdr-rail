@@ -2,8 +2,8 @@
 // against a scripted "herdr" (tests/herdr-stub.mjs). No real CLI is started.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { Engine, NOTICE_ID } from "../mods/rail-tabs/engine.js";
-import { readState } from "../mods/rail-tabs/state.js";
+import { Engine, NOTICE_ID } from "../mods/glass-rail-tabs/engine.js";
+import { readState } from "../mods/glass-rail-tabs/state.js";
 import { resetHerdr } from "./herdr-stub.mjs";
 
 const H = globalThis.__herdr;

@@ -1,32 +1,48 @@
-# Herdr Rail
+# Herdr Glass Rail
 
-A compact sidebar for [Herdr](https://herdr.dev). Keep your agents visible in a 44 px rail and double-click a parent to fold its children. The optional Asks panel brings Codex follow-up choices and custom answers into the workspace.
+一套可以在另一台电脑恢复的 [Herdr](https://herdr.dev) 工作区主题。包含 Graphite 壁纸、半透明面板、终端配色、44 px 折叠侧栏、会话树、标签栏、状态栏、Asks、Review 和 Files。
 
-![Herdr Rail](preview.png)
+![Herdr Glass Rail 工作区预览](preview.png)
 
-## Install
+预览基于实际窗口截图，项目、标签、代码和对话已替换为演示内容。
 
-Ask your Herdr agent to read `~/.config/herdr-app/AGENTS.md` and add https://github.com/Atoooooooon/herdr-rail. Specify one layout.
+## 在新电脑恢复
 
-| Layout | Modules to install from mods/ |
+1. 安装 Herdr 并启动一次，确认终端能运行 `herdr-app`、`hc` 和 `node`（20 或更新版本）。目前在 macOS 上验证。
+2. 在 GitHub 点 **Code → Download ZIP**，解压后在包含本文件的目录打开终端。也可以直接使用 Git 克隆的工作目录。
+3. 运行下面的命令。第一行安装 Review 所用的本地命令行工具，已装好可跳过。第二行复制主题、合并快捷键、检查十个模块并切换到新布局。
+
+```sh
+npm install --global jin.review@0.3.4-fork.6
+node scripts/install.mjs --activate
+```
+
+仅安装文件、暂不切换窗口，可运行 `node scripts/install.mjs`。之后在 Herdr 选择 **herdr-glass-rail**。Review 需要 Herdr 进程能从 PATH 找到 Node 和 jin.review，在本地 Git 仓库中使用。Files 和基础终端组件由 Herdr 提供。
+
+布局指定 **MesloLGM Nerd Font Mono**、14 px、行高 1.12。需要相同字形时安装 [Meslo Nerd Font](https://www.nerdfonts.com/font-downloads)，缺少字体时由系统回退。字体、显示缩放和窗口尺寸会影响实际显示。
+
+## 常用操作
+
+| 操作 | 效果 |
 | --- | --- |
-| herdr-rail | rail-agents, rail-spaces, rail-chrome |
-| herdr-rail-asks | All five modules including rail-tabs and rail-asks |
+| 点击左上角侧栏按钮 | 在窄栏和展开宽度之间切换 |
+| 双击带子会话的父图标 | 折叠或展开，堆叠图标代表已折叠 |
+| 点击左下角调色板 | 切换背景、透明度、面板标题和通知样式 |
+| ⌘⇧A | 打开或收起 Asks，点选答案或输入后回车 |
+| ⌘⇧G | 打开或收起 Review |
 
-For a manual install, copy the chosen JSON into your Herdr home’s `layouts/` and the named folders into `mods/`. Check for name conflicts first. Merge the optional shortcut in `keys.json` into your own key map. Run `herdr-app check mods/<name>` from the Herdr home for each installed module, then run `herdr-app do layout.switch --name herdr-rail-asks` or choose the base layout. Use the layout switcher to go back. Remove only the files and shortcut you added.
+Asks 在后台更新角标。切换工作区时恢复各自的侧面板。打开 Asks 后，单个 Codex 排队问题可以自动展开。识别到完整问题才可作答。发送期间请避免同时操作同一终端，hc 的自动通知也可能进入打开的输入框。未识别的格式请在终端处理。
 
-The portable layouts use Atom One Dark, a gradient and translucent panels. If you already use Glass with an Asks-enabled tab bar, keep a copy of its layout and replace just the spaces, agents and Asks panel modules. Keep the existing node IDs. Queued replies also need the title detection in rail-tabs/engine.js. Recheck custom modules after Herdr updates.
+## 文件与权限
 
-## Permissions and limitations
-
-The sidebar reads Git metadata, watches working folders, queries hc machines and groups spaces by checkout. The optional panel is based on [herdr-agent-ask](https://github.com/sachin-philip/herdr-agent-ask). Its tab bar reads terminal output and may run Claude or Codex to classify prose even when the panel is closed. This can send text to a configured model provider. Standard answers can be logged under `~/.config/herdr-app/decisions/`. To disable classification and answer logging, merge `{"classify":"off","log":""}` into `~/.config/herdr-app/asks.json`.
-
-With Asks visible, a single queued Codex menu can open automatically. Select a button or choose **Other answer** and press Enter. The queue parser runs locally. It checks the terminal address, turn, working status, title, question and options before sending keys or a paste through hc. Avoid typing in that terminal while answering. Other terminal input, including automated hc exit notes, can also reach the open queue. Delivery is not atomic and hc can delay input. Check the terminal for unrecognized menus, clipped questions, multiple prompts or unconfirmed submissions.
+- 安装器只写入 Herdr 配置目录下的主题、布局、对应模块和快捷键。默认目录为 `~/.config/herdr-app`。首次合并前备份已有的 `keys.json`。若同名文件内容不同或快捷键冲突，停止并显示冲突位置。使用标准 JSON 格式的键位文件。
+- 主题使用独立的 `glass-rail-*` 模块。旧布局保留。卸载时先切回旧布局，再删除本主题的布局 JSON、SVG、同名主题 JSON、对应模块和 `keys.json` 中本仓库声明的两组键位。背景目录由其他布局共享。
+- 此快照不包含个人会话、项目路径、登录信息、模型密钥和窗口历史。外观面板将后续修改保存在本机布局 JSON 中。若要带走修改，另存修改后的布局和自己选择的壁纸。
+- 侧栏用 Git 和 hc 读取工作区元数据。外观面板读取 backgrounds 目录，首次打开时可复制预设。Review 通过本机 jin.review 服务读取 Git 差异，使用分析功能前检查自己的模型设置。
+- Asks 通过 hc 读取终端并发送你的回复。默认关闭模型分类和尾问检测。已有的 `asks.json` 优先，启用分类后可能调用 Claude 或 Codex。普通回答可记录在本机 decisions 目录，在 `asks.json` 设置 `"log": ""` 可关闭。
 
 ## Maintenance
 
-Run `npm test` with a recent Node.js and `npm run check` with Herdr installed. No npm dependencies are needed. See [RECIPE.md](RECIPE.md) for smoke checks and [NOTICE](NOTICE) for attribution.
+Run `npm test` and `npm run check`. The restore test uses a temporary Herdr home. To inspect an installation in isolation, set `HERDR_APP_HOME` to an existing test directory containing a `mods` folder and omit `--activate`.
 
-## 中文
-
-默认窄栏宽 44px，双击父会话可折叠子会话。基础版用 herdr-rail，带直接回复功能的版本用 herdr-rail-asks。安装时合并快捷键，保留原配置。Asks 继承了上游的模型分类和本地记录功能，可按上文关闭。排队问题在本地解析，发送期间请避免同时操作对应终端。
+See [RECIPE.md](RECIPE.md) for the layout, [NOTICE](NOTICE) for credits and the bundled licenses for redistribution terms.

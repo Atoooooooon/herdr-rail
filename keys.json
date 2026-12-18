@@ -1,5 +1,12 @@
 {
-  "layout:herdr-rail-asks": {
-    "cmd-shift-a": "rail-tabs.toggle"
+  "layout:herdr-glass-rail": {
+    "cmd-shift-a": "glass-rail-tabs.toggle",
+    "cmd-shift-g": "glass-rail-tabs.review"
+  },
+  "mod:glass-rail-review": {
+    "cmd-w": "glass-rail-review.close",
+    "ctrl-alt-shift-x": "glass-rail-review.close",
+    "cmd-shift-w": "glass-rail-review.close:menu",
+    "ctrl-alt-x": "glass-rail-review.close:menu"
   }
 }

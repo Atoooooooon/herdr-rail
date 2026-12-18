@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { parseLastMessage, parseClaudeMessage, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/rail-tabs/parse.js";
+import { parseLastMessage, parseClaudeMessage, parseCodexMessage, parseScreen, parseReport, normalize } from "../mods/glass-rail-tabs/parse.js";
 
 const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 

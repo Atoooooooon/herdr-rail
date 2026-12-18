@@ -1,12 +1,20 @@
-Herdr Rail
+Herdr Glass Rail
 
-The spaces, agents and workspace chrome modules adapt Herdr 0.1.21
-under Apache License 2.0 (LICENSE). Changes include compact navigation,
-agent trees, state markers and sidebar sizing. The application supplies
-its icons and terminal programs at runtime.
+Derived from Herdr (Apache License 2.0, LICENSE). Spaces and Agents use
+the 0.1.21 versions with changed navigation, grouping and status rendering.
 
-The layouts, optional Asks panel, tab strip, engine and regression tests
-adapt sachin-philip/herdr-agent-ask (LICENSE-Asks, MIT), which includes
-adaptations of Herdr's tab bar. Changes include a translucent layout,
-renamed modules and Codex follow-up handling. Glass styling was inspired
-by Herdr Glass. No wallpaper or font is bundled.
+Herdr Glass 0.1.1 by Noah Chen, https://github.com/noah4520/herdr-glass
+provides the layout, palette, wallpaper presets, appearance panel, icons
+and chrome. See licenses/Glass-NOTICE.txt, licenses/Glass-MIT.txt,
+licenses/Herdr-Apache-2.0.txt and licenses/Lucide-ISC.txt. Changes include
+namespacing, the 44 px rail, panel integration and retaining the rail when
+switching header and notification styles.
+
+Asks adapts sachin-philip/herdr-agent-ask under LICENSE-Asks (MIT).
+Changes include Codex queue detection, direct text and menu replies,
+label contrast, configuration defaults and integration with the Glass tabs.
+
+The Review interface comes from JinJieBeWater/pulls.review (MIT,
+licenses/Review-MIT.txt), adapted for the layout's module namespace.
+See mods/glass-rail-review/NOTICE and its bundled third-party notices.
+The separate jin.review CLI and fonts are not bundled.
