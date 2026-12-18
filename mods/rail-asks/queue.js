@@ -9,6 +9,12 @@ export function parseQueue(screen) {
   const footer = /\s+enter submit\s+⌃\] skip\s+⇧→ main prompt$/;
   if (!footer.test(body)) return null;
   const lines = body.replace(footer, "").split("\n");
+  // A standalone text prompt ends in an empty editor, with no selection arrow.
+  if (/^Type your answer(?: \(optional\))?$/.test(lines.at(-1).trim())) {
+    const title = lines.slice(0, -1).map(line => line.trim()).join(" ").trim();
+    if (!title || lines.some(line => /^\s*›/.test(line))) return null;
+    return { question: title, options: [], key: JSON.stringify([title, []]) };
+  }
   const question = [], options = [];
   let selected = 0;
   for (const line of lines) {
@@ -66,7 +72,7 @@ export async function reply(hc, ask, choice, sleep) {
     }
     await press(hc, ask, "enter");
   } else {
-    // A bracketed paste into a live queue is a custom answer, even with option 1 highlighted.
+    // A bracketed paste answers an empty editor or supplies a custom option.
     const r = await hc(["send", "--if", "working", "--", ask.address, choice.text]);
     if (r.code) throw Error("Could not send text. Check the terminal.");
   }

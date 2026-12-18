@@ -70,3 +70,25 @@ test("double click starts one delivery and stale cards cannot restart it", () =>
   submit();
   assert.equal(starts, 1);
 });
+
+const freeText = (field = "Type your answer") => [
+  "• Queued follow-up inputs", "", "  请提供项目的", "  配置位置。", "",
+  "  " + field, "", "  enter submit   ⌃] skip   ⇧→ main prompt",
+].join("\n");
+test("free text queue accepts a wrapped question without a menu", async () => {
+  const q = parseQueue(freeText());
+  assert.equal(q.question, "请提供项目的 配置位置。");
+  assert.deepEqual(q.options, []);
+  const sim = fake();
+  const read = args => args[0] === "read" ? {code:0, stdout:JSON.stringify({text:freeText()})} : sim.hc(args);
+  await reply(read, {...ask, ...q}, {text:"docs"});
+  assert.deepEqual(sim.actions, [["send","--if","working","--","t1","docs"]]);
+});
+test("free text never appends to a draft or answers a previous question", async () => {
+  assert.equal(parseQueue(freeText("existing draft")), null);
+  assert.equal(parseQueue(freeText().split("enter submit")[0]), null);
+  const sim = fake();
+  const read = args => args[0] === "read" ? {code:0, stdout:JSON.stringify({text:freeText("draft")})} : sim.hc(args);
+  await assert.rejects(reply(read, {...ask, ...parseQueue(freeText())}, {text:"docs"}));
+  assert.deepEqual(sim.actions, []);
+});

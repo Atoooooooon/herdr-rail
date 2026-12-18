@@ -90,6 +90,19 @@ export default class Asks extends View {
         if (q?.key && old?.sent === q.key) q = { error: "Submission unconfirmed. Check the terminal.", sent: q.key };
         if (this.sending.has(a.id) || this.queues.get(a.id) !== old) return;
         if (this.other === a.id && old?.key !== q?.key) this.other = null;
+        if (q?.key && !q.options.length) {
+          // Keep one editor per question across refreshes, without stealing terminal focus.
+          if (old?.key === q.key) q.editor = old.editor;
+          else {
+            const editor = InputState.new({ placeholder: "Type your answer, Enter to send" });
+            const key = q.key;
+            editor.on("submit", (_e, cx) => {
+              const text = editor.value().trim();
+              if (text) this.submitQueue({ ...a, key }, { text }, cx);
+            });
+            q.editor = editor;
+          }
+        }
         this.queues.set(a.id, q ?? { error: "Waiting for a readable Codex question…" });
       } catch (e) {
         this.queues.set(a.id, { error: String(e) });
@@ -281,7 +294,8 @@ export default class Asks extends View {
     const questions = questionsOf(ask), drafts = this.drafts[ask.id] ?? {}, drafted = Object.keys(drafts).length;
     const color = t[KIND[ask.kind] ?? "dim"];
     const wide = this.openCtx.has(ask.id);
-    const chip = (text, c) => div().px(5).h(16).flex_none().flex().items_center().rounded(4).text_size(10).font_semibold().bg(c).opacity(0.9).text_color(t.background).child(text);
+    const editor = ask.editor ?? (this.other === ask.id ? this.input : null);
+    const chip = (text, c) => div().px(5).h(16).flex_none().flex().items_center().rounded(4).text_size(10).font_semibold().bg(t.raised).text_color(c).child(text);
     const action = (id, icon, label, fn, primary) => h_flex().id(id).h(26).px(8).gap(5).items_center().rounded(7).flex_none().text_size(11.5).cursor_pointer()
       .border_1().border_color(primary ? t.input : t.border).bg(primary ? t.raised : t.surface).text_color(primary ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => fn(cx)).child(svg(icon).size(12)).child(label);
@@ -334,13 +348,13 @@ export default class Asks extends View {
                   .child(q.options.length ? "Other answer…" : "Type an answer…"))));
       }))))
       .when(ask.kind === "UNCLEAR" && ask.enriched, (el) => el.child(div().text_size(11.5).text_color(t.dim).child("Asks could not read this dialog. Open the terminal to answer it.")))
-      .when(this.other === ask.id, (el) => el.child(Input.new(this.input).w_full().h(32).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground)))
+      .when(editor && !sending, (el) => el.child(Input.new(editor).w_full().h(32).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(failed, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(ask.error ?? "Failed")))
       .child(h_flex().gap(6).items_center().flex_wrap()
         .when(ask.source === "title" && ask.hidden, el => el.child(action("show-"+ask.id, "mods/rail-asks/asks.svg", "Show options", cx => this.loadQueue(ask, cx, true), true)))
         .when(failed, (el) => el.child(action(`retry-${ask.id}`, "mods/rail-asks/send.svg", "Retry", (cx) => this.retry(ask, cx), true)))
         .when(!sending && drafted > 0, (el) => el.child(action(`send-${ask.id}`, "mods/rail-asks/send.svg", `Send answers (${drafted}/${questions.length})`, (cx) => this.sendDrafts(ask, cx), true)))
-        .when(!sending && !ask.wizard && ask.kind !== "UNCLEAR" && ask.kind !== "APPROVAL", (el) => el.child(action(`other-${ask.id}`, "mods/rail-asks/send.svg", this.other === ask.id ? "Cancel" : ask.options.length ? "Other answer" : "Answer", (cx) => {
+        .when(!sending && !ask.editor && !ask.wizard && ask.kind !== "UNCLEAR" && ask.kind !== "APPROVAL", (el) => el.child(action(`other-${ask.id}`, "mods/rail-asks/send.svg", this.other === ask.id ? "Cancel" : ask.options.length ? "Other answer" : "Answer", (cx) => {
           this.other = this.other === ask.id ? null : ask.id;
           if (this.other) {
             if (ask.source === "title") { this.input.set_value(""); this.otherText = ""; }
