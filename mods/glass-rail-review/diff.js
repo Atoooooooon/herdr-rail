@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list, TextView } from "gpui-base";
 import { notify } from "herdr";
 import { review } from "./daemon.js";
+import { inlineTokens } from "./inline-diff.js";
 import { codeInset, FILE, noteWidth, ROW, wrapRow } from "./rows.js";
 import { canFull } from "./review-load.js";
 import { LU, mono, zoom, isLight, checkMark, diffStats, popover } from "./controls.js";
@@ -38,11 +39,13 @@ const SPANS = 400;
 function spans(tokens) {
   const out = [];
   let carry = "";
-  for (const [text, color] of tokens) {
-    const t = carry + text.replaceAll("\t", "    "), body = t.trimEnd(), last = out.at(-1), c = out.length < SPANS - 1 ? color : undefined;
+  for (const [text, color, marked] of tokens) {
+    const t = carry + text.replaceAll("\t", "    "), body = t.trimEnd(), last = out.at(-1);
+    const c = out.length < SPANS - 1 ? color : undefined;
+    const changed = out.length < SPANS - 1 && Boolean(marked);
     carry = t.slice(body.length);
     if (!body) continue;
-    if (last && last[1] === c) last[0] += body; else out.push([body, c]);
+    if (last && last[1] === c && last[2] === changed) last[0] += body; else out.push([body, c, changed]);
   }
   return out;
 }
@@ -152,7 +155,7 @@ export function diffView(view, t) {
         }))
       // Folding or marking the file from its stuck header folds it away under the top: its header, above the view, comes
       // back to the top in one scroll (the list scrolls to the near edge).
-      .when(Boolean(sticky), el => el.child(div().id("sticky-file").absolute().top(0).left(0).w_full().bg(t.background)
+      .when(Boolean(sticky), el => el.child(div().id("sticky-file").absolute().top(0).left(0).w_full().bg(t.surface.slice(0, 7))
         .on_click((_e, cx) => {
           const open = !view.collapsed.has(sticky.path);
           view.headerPress(sticky, view.pressX ?? 0, cx);
@@ -189,7 +192,8 @@ export function hbars(view, t) {
 function drawCode(t, row, numbers, shift = 0, wrapped = null) {
   if (!row) return div().flex_1().min_w(0).h_full().bg(t.canvas);
   const tint = row.kind === "+" ? alpha(t.ansi2, "1c") : row.kind === "-" ? alpha(t.ansi1, "1c") : null;
-  const code = (tokens) => spans(tokens).map(([text, color]) => div().flex_none().text_color(color ?? t.foreground).child(text));
+  const code = tokens => spans(tokens).map(([text, color, marked]) => div().flex_none().text_color(color ?? t.foreground)
+    .when(marked, el => el.bg(alpha(row.kind === "+" ? t.done : t.ansi1, "55"))).child(text));
   // Herdr ships JetBrains Mono; Geist Mono, a common terminal font here, draws `=>` over the space before it.
   return h_flex().flex_1().min_w(0).h_full().overflow_hidden().font_family(mono()).when(Boolean(tint), el => el.bg(tint))
     .when(!wrapped, el => el.items_center()).when(Boolean(wrapped), el => el.items_start())
@@ -199,7 +203,7 @@ function drawCode(t, row, numbers, shift = 0, wrapped = null) {
       .when(Boolean(wrapped), el => el.h(ROW).flex().items_center()).child(row.kind === " " ? "" : row.kind))
     .child(wrapped
       ? v_flex().flex_1().min_w(0).overflow_hidden().children(wrapped.map(tokens => h_flex().h(ROW).flex_none().items_center().whitespace_nowrap().children(code(tokens))))
-      : h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().child(h_flex().flex_none().relative().left(-shift).children(code(row.tokens))));
+      : h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().child(h_flex().flex_none().relative().left(-shift).children(code(inlineTokens(row)))));
 }
 
 function diffItem(view, t, item) {

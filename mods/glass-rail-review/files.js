@@ -1,8 +1,9 @@
+import { workspaceHead, workspaceRows, repoRow } from "./workspace-tree.js";
 import { div } from "gpui-kit";
 import { hoverKept } from "./tip.js";
 import { h_flex } from "gpui-base";
 import { treeRows, pathEntries, sortEntries, treeList, treeRow, revealRow, statusBadge } from "./file-tree.js";
-import { foldAllButton, NAV_NARROW } from "./nav-column.js";
+import { foldAllButton, NAV_NARROW, navStacked } from "./nav-column.js";
 import { MOD, checkMark } from "./controls.js";
 import { groupFiles } from "./rows.js";
 import { categoryIcon, criticalMark } from "./groups.js";
@@ -19,6 +20,7 @@ export const TREE = "review-files";
 
 // The column's head, as T3's diff file tree's: `Files` and how many, then Collapse all / Expand all.
 export function navHead(view, t) {
+  if (view.workspace) return workspaceHead(view, t);
   treeOf(view);
   // The group shown's, as the tree lists them.
   const g = view.group(), count = g ? groupFiles(g).length + g.missing.length + g.children.reduce((n, c) => n + c.missing.length, 0) : 0;
@@ -37,18 +39,20 @@ export function navHead(view, t) {
  *  (file-tree.js treeRow). The reviewed box leads every row, three-state on a folder or subgroup. Only the rows in view
  *  are drawn: a review runs to thousands of files. */
 export function fileTree(view, t) {
-  const mod = `mods/${MOD}`;
+  const mod = `mods/${MOD}`, stacked = view.workspace && navStacked();
   const space = spaces().find(s => s.id === view.space), on = space?.machine ?? null;
+  const dragPath = row => row.repo ? row.top ?? row.real
+    : row.dir ? row.top.slice(row.path.length - row.real.length) : row.path;
   const pathRow = (row, id, options, deleted = false) => treeRow(t, mod, row, id, { ...options,
     context: popupOpen(view, id, closedKey(MOD, "menu")),
     // A compact folder's top has the same synthetic subgroup prefix as its last path; trim only that prefix.
-    drag: deleted ? undefined : { path: join(view.root, row.dir ? row.top.slice(row.path.length - row.real.length) : row.path), on } })
+    drag: deleted ? undefined : { path: join(row.repo?.root ?? view.root, dragPath(row)), on } })
     .on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       const agent = terminalFor(view.space), editors = (knownTargets() ?? []).filter(name => name !== "Finder");
       const count = rowItems({ remote: Boolean(on), platform: appWindow()?.platform, agent, editors, deleted }).length;
       openMenu("row", { height: 8 + count * MENU_ROW }, { menuMod: MOD,
-        source: { space: view.space, tab: space?.tabs.find(tab => tab.active)?.id, root: view.root, on },
+        source: { space: view.space, tab: space?.tabs.find(tab => tab.active)?.id, root: row.repo?.root ?? view.root, on },
         path: row.real ?? row.path, deleted, agent: agent ? { terminal: agent.terminal } : null, editors });
       // The open row is remembered only for this run, as Files' context highlight is.
       view.opened = { id, at: Date.now() };
@@ -59,11 +63,14 @@ export function fileTree(view, t) {
     return checkMark(t, state).id(id).role("check_box").accessibility_label(`${label}: ${done} of ${files.length} reviewed`)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); view.setReviewed(files, state !== "all", cx); });
   };
-  const rows = treeOf(view), ringed = view.handle.is_focused() && view.focusPath ? rows.findIndex(r => r.path === view.focusPath) : -1, guides = view.treeHot === "tree";
+  const tree = view.workspace ?? view, rows = treeOf(view), ringed = view.handle.is_focused() && view.focusPath ? rows.findIndex(r => r.path === view.focusPath) : -1, guides = view.treeHot === "tree";
   // The file in front, wherever the list or a key put it, shows in the tree.
-  if (view.revealedCurrent !== view.current) { view.revealedCurrent = view.current; if (view.current) revealRow(view, TREE, view.current); }
+  const selected = selectedPath(view);
+  if (view.revealedCurrent !== selected) { view.revealedCurrent = selected; if (selected) revealRow(tree, TREE, selected); }
   const draw = (row, i) => {
     const focused = i === ringed;
+    if (row.repo && !row.real) return repoRow(t, row, "repo-" + i, row.repo.root === view.root, focused)
+      .on_click((_e, cx) => { view.focusPath = null; pickWorkspace(view, row, cx); });
     if (row.group) {
       const g = row.group, files = groupFiles(g).map(path => view.fileAt(path)).filter(Boolean), critical = g.critical || g.children.some(c => c.critical);
       // As the app's DiffGroupNavItem, in one 24 row: its category icon, title, critical mark and how many files.
@@ -75,22 +82,33 @@ export function fileTree(view, t) {
         .on_click((_e, cx) => { view.focusPath = null; pickGroup(view, row, cx); });
     }
     if (row.dir) {
-      const files = (underFolders(view, row.owner).get(row.real) ?? []).map(path => view.fileAt(path)).filter(Boolean);
-      return pathRow(row, `tree-d-${row.path}`, { focused, guides, leading: checkbox(`tree-dcheck-${row.path}`, files, row.name) })
+      const owner = row.repo ? (row.repo.root === view.root ? view.review : null) : row.owner;
+      const files = owner ? (underFolders(view, owner).get(row.real) ?? []).map(path => view.fileAt(path)).filter(Boolean) : [];
+      return pathRow(row, `tree-d-${row.path}`, { focused, guides, leading: files.length ? checkbox(`tree-dcheck-${row.path}`, files, row.name) : div().size(16) })
         .on_click((_e, cx) => { view.focusPath = null; toggleDir(view, row.path, cx); });
     }
     // A removed file has no box: its slot stays, so the icons line up.
     if (row.missing) return pathRow(row, `tree-m-${row.path}`, { focused, guides, dim: true, struck: true, leading: div().size(16).flex_none() }, true);
-    const f = view.fileAt(row.path);
-    if (!f) return div().id(`tree-f-${row.path}`);
-    return pathRow(row, `tree-f-${row.path}`, { selected: view.current === row.path, focused, guides, status: LETTER[f.status] ?? "M", dim: f.reviewed, struck: f.reviewed,
-      leading: checkMark(t, f.changed ? "changed" : f.reviewed ? "all" : "none").id(`tree-check-${row.path}`).role("check_box")
-        .accessibility_label(f.reviewed ? `${row.path}: reviewed` : `${row.path}: not reviewed`)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); view.setReviewed(f, !f.reviewed, cx); }) }, f.status === "removed")
-      .on_click((_e, cx) => { view.focusPath = null; if (view.width < NAV_NARROW) view.narrowNav = false; view.select(row.path, cx); });
+    const f = !row.repo || row.repo.root === view.root ? view.fileAt(row.real ?? row.path) : null;
+    if (!row.repo && !f) return div().id(`tree-f-${row.path}`);
+    const status = LETTER[f?.status] ?? row.status ?? "M";
+    const leading = f ? checkMark(t, f.changed ? "changed" : f.reviewed ? "all" : "none").id(`tree-check-${row.path}`).role("check_box")
+      .accessibility_label(f.reviewed ? `${row.path}: reviewed` : `${row.path}: not reviewed`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); view.setReviewed(f, !f.reviewed, cx); })
+      : div().size(16).flex_none();
+    const trailing = row.folder && stacked ? h_flex().max_w_1_3().items_center().gap(8)
+      .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(row.folder)).child(statusBadge(status)) : null;
+    return pathRow(row, `tree-f-${row.path}`, { selected: selected === row.path, focused, guides, status: trailing ? undefined : status,
+      dim: f?.reviewed, struck: f?.reviewed || status === "D", leading, trailing }, status === "D")
+      .on_click((_e, cx) => {
+        view.focusPath = null;
+        if (row.repo) return pickWorkspace(view, row, cx);
+        if (view.width < NAV_NARROW) view.narrowNav = false;
+        view.select(row.path, cx);
+      });
   };
   // The indent guides show while the pointer is on the tree, as Files'.
-  return hoverKept(view, "treeHot", "tree", div().id("review-tree").size_full().child(treeList(view, TREE, rows, draw)));
+  return hoverKept(view, "treeHot", "tree", div().id("review-tree").size_full().child(treeList(tree, TREE, rows, draw)));
 }
 
 /** The tree's entries (file-tree.js treeRows) for one group: its own files, then its subgroups (`group:<key>`, never joined to
@@ -116,6 +134,16 @@ function reviewEntries(top) {
 
 // The tree's rows, made again only for another read or group, or a folder opened or closed.
 export function treeOf(view) {
+  const tree = view.workspace;
+  if (tree) {
+    if (!tree.rows || tree.review !== view.review || tree.root !== view.root) {
+      tree.under = null;
+      tree.review = view.review;
+      tree.root = view.root;
+      tree.rows = workspaceRows(tree, view.root, view.review, view.page === "/worktree");
+    }
+    return tree.rows;
+  }
   if (view.treeOf?.review !== view.review || view.treeOf.group !== view.groupKey || view.treeOf.closed !== view.dirsMoved) {
     const kids = reviewEntries(view.group());
     view.treeOf = { review: view.review, group: view.groupKey, closed: view.dirsMoved, dirs: [...kids.keys()].filter(Boolean),
@@ -126,10 +154,11 @@ export function treeOf(view) {
 
 // A group's files under each of its folders, made with the tree's rows, so a folder row drawn doesn't filter the whole group.
 function underFolders(view, group) {
-  const made = view.treeOf.under ??= new Map();
+  const made = (view.workspace ?? view.treeOf).under ??= new Map();
   if (!made.has(group)) {
     const under = new Map();
-    for (const path of group.files) for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
+    const paths = view.workspace ? group.files.map(file => file.path) : group.files;
+    for (const path of paths) for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
       const dir = path.slice(0, at), list = under.get(dir);
       if (list) list.push(path); else under.set(dir, [path]);
     }
@@ -147,7 +176,25 @@ function setOpen(view, path, open) {
   return true;
 }
 
+export function selectedPath(view) {
+  const path = view.restoreTo ?? view.current;
+  return view.workspace && path ? join(view.root, path) : path;
+}
+
+export function pickWorkspace(view, row, cx) {
+  if (row.repo.error) return;
+  if (row.dir && row.count !== 0) return toggleDir(view, row.path, cx);
+  if (row.repo.root === view.root && view.review && row.real && view.fileAt(row.real)) return view.select(row.real, cx);
+  view.chooseRepo(row.repo.root, row.real, cx);
+}
+
 export function toggleDir(view, path, cx) {
+  if (view.workspace) {
+    const tree = view.workspace;
+    if (tree.closed.has(path)) tree.closed.delete(path); else tree.closed.add(path);
+    tree.rows = null;
+    return cx.notify();
+  }
   setOpen(view, path, !isOpen(view, path));
   cx.notify();
 }
@@ -168,6 +215,16 @@ export function showGroup(view, key, cx) {
 
 // The tree's folders and groups down to a file, opened: a jump to it shows it wherever it is.
 export function openTo(view, path) {
+  if (view.workspace) {
+    const tree = view.workspace;
+    let key = view.root;
+    if (tree.closed.delete(key)) tree.rows = null;
+    for (const dir of path.split("/").slice(0, -1)) {
+      key = join(key, dir);
+      if (tree.closed.delete(key)) tree.rows = null;
+    }
+    return;
+  }
   const owner = view.review.groups.flatMap(g => [g, ...g.children]).find(g => g.files.includes(path) || g.missing.includes(path));
   if (!owner) return;
   const sub = !view.review.groups.includes(owner), at = sub ? `group:${owner.key}/` : "";

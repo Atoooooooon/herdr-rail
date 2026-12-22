@@ -3,7 +3,7 @@ import { settingsBack, submitModel } from "./settings.js";
 import { FOLDS, foldAll } from "./diff.js";
 import { scopeKey } from "./scope-header.js";
 import { treeKey, revealRow } from "./file-tree.js";
-import { TREE, toggleDir, pickGroup } from "./files.js";
+import { TREE, toggleDir, pickGroup, pickWorkspace, selectedPath } from "./files.js";
 import { NAV_NARROW } from "./nav-column.js";
 
 export function reviewKey(view, e, cx) {
@@ -41,11 +41,12 @@ export function reviewKey(view, e, cx) {
   // The status has no keys of its own, and what's under it is out of reach while it's up.
   if (view.popup && e.keystroke !== "escape") return;
   // The file tree's keys, as T3's: the ring moves, ↵ shows its file or group, or opens its folder; ←/→ fold.
-  const rows = view.treeShown && !view.switching ? view.treeOf?.rows : null;
-  const k = rows && treeKey(e.keystroke, rows, rows.findIndex(r => r.path === (view.focusPath ?? view.current)));
+  const rows = view.treeShown && !view.switching ? (view.workspace ?? view.treeOf)?.rows : null;
+  const k = rows && treeKey(e.keystroke, rows, rows.findIndex(r => r.path === (view.focusPath ?? selectedPath(view))));
   if (k) {
     const row = k.toggle ?? k.pick;
-    if (k.at !== undefined) { view.focusPath = rows[k.at].path; revealRow(view, TREE, view.focusPath); }
+    if (k.at !== undefined) { view.focusPath = rows[k.at].path; revealRow(view.workspace ?? view, TREE, view.focusPath); }
+    else if (row.repo) { view.focusPath = row.path; pickWorkspace(view, row, cx); }
     else if (row.group && k.pick) { view.focusPath = row.path; pickGroup(view, row, cx); }
     else if (row.dir) { view.focusPath = row.path; toggleDir(view, row.path, cx); }
     else if (!row.missing) { view.focusPath = row.path; if (view.width < NAV_NARROW) view.narrowNav = false; view.select(row.path, cx); }

@@ -3,11 +3,12 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, VirtualListScrollHandle, InputState, TextView } from "gpui-base";
-import { checking, exec, nextCommand, setShared, shared, spaces, theme, props, window as appWindow } from "herdr";
+import { home, checking, exec, nextCommand, setShared, shared, spaces, theme, props, window as appWindow } from "herdr";
 import { panelState, surfacesFor, closeSurface, reviewRepo, surfaceBorn, reviewRequest, reviewShown, REVIEW_SHOWN, REVIEW_STATUS } from "./panel.js";
+import { workspaceRepos } from "./review-git.js";
 import { workFolder } from "./terminal-context.js";
 import { buildItems, contentWidth, groupFiles, rowsToAsk, wrapColumns, CHAR, LOOKAHEAD } from "./rows.js";
-import { MOD, PANE, LU, SPLIT_MIN, DISABLED, HEADER, BELOW, pref, setPref, zoom, subState } from "./controls.js";
+import { MOD, PANE, LU, DISABLED, HEADER, BELOW, pref, setPref, zoom, subState } from "./controls.js";
 import { GROUP_GAP } from "./button.js";
 import { popupClosed } from "./review-menu.js";
 import { subOpened } from "./submenu.js";
@@ -19,8 +20,7 @@ import { openScopePage, scopeMenu, scopeSub, baseList, openBase, pickBase, baseM
 import { fileTree, navHead, openTo, showGroup } from "./files.js";
 import { groupTabs } from "./groups.js";
 import { loadingState, emptyState, errorBar } from "./panel-states.js";
-import { navToggle } from "./nav-column.js";
-import { withNav, navOpen, navShown } from "./nav-column.js";
+import { navStacked, navToggle, withNav, navOpen, navShown } from "./nav-column.js";
 import { setReviewed, headerPress, diffView, hbars, foldMenu } from "./diff.js";
 import { analysisStatus, statusPanel, head, header } from "./header.js";
 import { reviewKey } from "./keys.js";
@@ -193,7 +193,16 @@ export default class ReviewPanel extends View {
     cx.spawn(async (cx) => {
       const { root } = await reviewRepo(space.id);
       if (!live()) return;
-      if (this.root || !root) { this.noRepo = !this.root; return cx.notify(); }
+      if (this.root) return;
+      if (!root) {
+        const folder = this.dockFolder;
+        if (folder && folder !== home() && folder !== "/" && !space.machine) {
+          this.workspace = { repos: [], closed: new Set() };
+          return this.scanWorkspace(cx);
+        }
+        this.noRepo = true;
+        return cx.notify();
+      }
       this.noRepo = false;
       this.root = root;
       if (this.dockFolder !== undefined) {
@@ -209,6 +218,55 @@ export default class ReviewPanel extends View {
       if (!this.page) { this.page = this.base = branch ? changesPage(chosenBase(this), branch) : "/worktree"; this.load(cx); }
       cx.notify();
     });
+  }
+
+  scanWorkspace(cx) {
+    const tree = this.workspace;
+    if (tree.busy) return;
+    tree.busy = true;
+    cx.spawn(async cx => {
+      try {
+        tree.repos = await workspaceRepos(this.dockFolder);
+        tree.rows = null;
+        tree.error = null;
+      } catch (error) {
+        tree.error = String(error);
+      } finally {
+        tree.busy = false;
+      }
+      // A file pick may have transferred this tree to a new review during the scan.
+      const current = this.panel.bySpace.get(this.space);
+      if (!current || current.evicted || current.workspace !== tree) return;
+      if (!current.root && tree.repos.length) {
+        const first = tree.repos.find(r => !r.error);
+        if (first) return current.chooseRepo(first.root, first.files[0]?.path, cx);
+      }
+      if (!current.root && !tree.repos.length && !tree.error) {
+        current.workspace = null;
+        current.noRepo = true;
+      }
+      cx.notify();
+    });
+  }
+
+  chooseRepo(root, path, cx) {
+    if (this.root === root && this.page === "/worktree") {
+      if (path && this.fileAt(path)) return this.select(path, cx);
+      this.restoreTo = path;
+      return this.load(cx);
+    }
+    // Keep the workspace scroll and folds. Isolate the previous daemon reads,
+    // marks and scope state in their old view just as on a folder change.
+    const next = Object.create(this.panel);
+    next.begin(this.space, this.dockFolder);
+    next.workspace = this.workspace;
+    next.width = this.width; next.height = this.height;
+    next.root = root;
+    next.page = next.base = "/worktree";
+    next.restoreTo = path;
+    this.evict();
+    this.panel.bySpace.set(this.space, next);
+    cx.notify();
   }
 
   open(page, cx) {
@@ -250,7 +308,11 @@ export default class ReviewPanel extends View {
     this.dirty = true; this.loading = null; this.again = false;
   }
 
-  refresh(cx) { if (this.readable()) this.load(cx); else this.deferRead(); }
+  refresh(cx) {
+    if (!this.readable()) return this.deferRead();
+    if (this.workspace && this.onScreen()) this.scanWorkspace(cx);
+    this.load(cx);
+  }
 
   load(cx, poll = false) { return loadReview(this, cx, poll); }
 
@@ -472,6 +534,10 @@ export default class ReviewPanel extends View {
     const s = this.spaceReview(space, cx);
     s.follow(cx);
     if (!s.scroll) return starting();
+    if (s.workspace && !s.page && !s.workspace.busy) {
+      const message = s.workspace.error || s.workspace.repos.find(r => r.error)?.error;
+      if (message) return note(errorBar(t, "workspace-error", message, cx => s.scanWorkspace(cx), s));
+    }
     if (!s.page) return s.noRepo ? note(emptyState(t, "review-empty", `${LU}/file-diff.svg`, "Not a git repository", "The folder this tab works in isn't in a git repository.")) : starting();
     return s.draw(cx);
   }
@@ -532,6 +598,17 @@ export default class ReviewPanel extends View {
     // settings' right edge past the 12 inset, the tree's switch and the group's gap (header.js), the fold's a button and a gap on.
     // Keys open them too, with no press to place them by.
     const right = 12 + 28 + GROUP_GAP, below = BELOW;
+    const stacked = Boolean(this.workspace) && navStacked();
+    const tabs = this.review && !this.switching ? groupTabs(this, t, (key, cx) => showGroup(this, key, cx)) : null;
+    const content = v_flex().size_full().min_w(0).min_h(0)
+      .when(Boolean(this.error), el => el.child(errorBar(t, "review-error", this.error, cx => this.load(cx), this)))
+      .when(stacked && Boolean(tabs), el => el.child(tabs))
+      .when(Boolean(group?.summary) && this.review?.source !== "rule-based", el => el.child(v_flex().id("group-summary").flex_none().max_h(160).overflow_hidden().px(12).py(10).gap(4)
+        .child(div().text_size(13).font_medium().child(group.label))
+        .child(TextView.markdown(`summary-${group.key}`, group.summary).selectable(true).scrollable(false).text_size(12).text_color(t.muted))))
+      .child(div().flex_1().min_h(0)
+        .when(Boolean(this.review), el => el.child(diffView(this, t)))
+        .when(!this.review && !this.error, el => el.child(loadingState("mods/glass-rail-review", t, "review-loading", "Loading the review…"))));
     return v_flex().id("review-pane").relative().size_full().min_h(0).text_color(t.foreground).text_size(12)
       // cmd-w and cmd-t are keys.json's (mod:review): review.close, t3-chrome.surface-menu.
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
@@ -543,21 +620,12 @@ export default class ReviewPanel extends View {
         if (Math.abs(width - this.width) >= 1 || Math.abs(height - this.height) >= 1) { this.width = width; this.height = height; cx.notify(); }
       })
       .child(header(this, t, this.head()))
-      .when(Boolean(this.error), el => el.child(errorBar(t, "review-error", this.error, (cx) => this.load(cx), this)))
-      // The groups, as pulls.review's tabs, across the page: the one picked is the diff and the tree.
-      .children(this.review && !this.switching ? [groupTabs(this, t, (key, cx) => showGroup(this, key, cx))].filter(Boolean) : [])
-      .child((!this.review
-        // As the app's FeedbackLoading.
-        ? div().flex_1().min_h(0).when(!this.error, el => el.child(loadingState("mods/glass-rail-review", t, "review-loading", "Loading the review…")))
-        // The diff on the left, the files in the panel's navigation column on the right, at the window's edge.
-        : div().flex_1().min_h(0).child(withNav(t, "review", this.width, { open: this.navShown, head: navHead(this, t), list: fileTree(this, t).size_full(),
-          // The group shown's summary over its diff, as the app's group header: its title 13 medium, its words 12.
-          content: v_flex().size_full().min_w(0)
-            // A rule-based group's summary is the daemon's boilerplate for its folder rule.
-            .when(Boolean(group?.summary) && this.review.source !== "rule-based", el => el.child(v_flex().id("group-summary").flex_none().max_h(160).overflow_hidden().px(12).py(10).gap(4)
-              .child(div().text_size(13).font_medium().child(group.label))
-              .child(TextView.markdown(`summary-${group.key}`, group.summary).selectable(true).scrollable(false).text_size(12).text_color(t.muted))))
-            .child(div().flex_1().min_h(0).child(diffView(this, t))) }))).when(Boolean(this.switching), el => el.opacity(DISABLED)))
+      .when(Boolean(this.workspace?.error), el => el.child(errorBar(t, "workspace-error", this.workspace.error, cx => this.scanWorkspace(cx), this)))
+      .when(!stacked && Boolean(tabs), el => el.child(tabs))
+      .child(div().flex_1().min_h(0).child(withNav(t, "review", stacked ? this.height - HEADER : this.width, {
+        open: this.navShown, stacked, content,
+        head: this.navShown && navHead(this, t), list: this.navShown && fileTree(this, t),
+      })).when(Boolean(this.switching), el => el.opacity(DISABLED)))
       // Built only while open: render runs on every live change, and a catalog runs to hundreds of rows.
       // Each 4 under its button (T3's sideOffset) in the header.
       .when(this.popup === "settings", el => el.child(div().id("settings-anchor").absolute().top(below).right(right).child(settingsPanel(this, t))))
@@ -574,16 +642,15 @@ export default class ReviewPanel extends View {
       ;
   }
 
-  // Split as chosen, where the diff is wide enough for two sides; narrower it's unified, the choice kept.
-  splitShown() { return pref("split") === true && this.view >= SPLIT_MIN; }
+  splitShown() { return pref("split") === true; }
 
   // No files for the column to list: no changes in this diff.
-  navEmpty() { return !this.review?.files.length; }
+  navEmpty() { return !this.workspace && !this.review?.files.length; }
   // Narrow, picking a file folds the tree for this run only (`narrowNav`); wide, the page's kept open state governs.
-  treeOpen() { return navShown(this.width, this.navOpen, this.narrowNav) && Boolean(this.review) && !this.navEmpty(); }
+  treeOpen() { return this.workspace ? this.workspace.open ?? true : navShown(this.width, this.navOpen, this.narrowNav) && Boolean(this.review) && !this.navEmpty(); }
 
   toggleSplit(cx) {
-    setPref("split", pref("split") !== true);
+    setPref("split", !this.splitShown());
     cx.notify();
   }
 

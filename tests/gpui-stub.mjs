@@ -5,3 +5,6 @@ export class View {}
 export const div = () => chain(), svg = () => chain(), image = () => chain(), v_flex = () => chain(), h_flex = () => chain();
 export const Input = { new: () => chain() };
 export const InputState = { new: () => ({ on() {}, value: () => "", set_value() {}, focus() {} }) };
+export const Popup = { new: () => chain() };
+export const PathBuilder = chain(), VirtualListScrollHandle = chain(), Switch = chain();
+export const TextView = chain(), Scrollbar = chain(), v_virtual_list = chain();

@@ -6,7 +6,7 @@ import { trigger } from "./trigger.js";
 import { tip } from "./tip.js";
 import { popupClosed } from "./review-menu.js";
 import { scopeHeader } from "./scope-header.js";
-import { navToggle, setNavOpen, NAV_NARROW } from "./nav-column.js";
+import { navStacked, setNavStacked, navToggle, setNavOpen, NAV_NARROW } from "./nav-column.js";
 
 // As the app's describeProgress, but the file's name only: the agent's paths run long, often through its own scratch folder.
 function progressText(progress) {
@@ -41,6 +41,12 @@ export function statusPanel(view, t) {
 export function head(view) {
   // Switching, the old page's counts and analysis aren't the new one's.
   const r = view.switching ? null : view.review, parts = [], buttons = [];
+  if (view.workspace) {
+    const stacked = navStacked();
+    buttons.push({ id: "tree-position", icon: stacked ? "mods/glass-rail-chrome/panel-right.svg" : `${LU}/panel-top.svg`,
+      label: stacked ? "Move file tree to the right" : "Move file tree above the diff",
+      run: cx => { setNavStacked(!stacked); view.workspace.open = true; cx.notify(); } });
+  }
   if (r) {
     const files = r.files, done = files.filter(f => f.reviewed).length;
     parts.push({ text: `+${files.reduce((n, f) => n + f.additions, 0)}`, color: "ansi2" }, { text: `−${files.reduce((n, f) => n + f.deletions, 0)}`, color: "ansi1" },
@@ -88,8 +94,9 @@ export function header(view, t, head) {
       // Last, the file tree's switch, greyed with no files to list.
       .child(tip(view, t, "review-nav-toggle", open ? "Hide the file tree" : "Show the file tree",
         navToggle(view, t, "mods/glass-rail-review", "review-nav-toggle", open, (cx) => {
-          if (view.width < NAV_NARROW) view.narrowNav = !open;
+          if (view.workspace) view.workspace.open = !open;
+          else if (view.width < NAV_NARROW) view.narrowNav = !open;
           else { view.panel.navOpen = !view.navOpen; setNavOpen(view.panel.navOpen); }
           cx.notify();
-        }, !view.review || view.navEmpty()), { below: true })));
+        }, view.navEmpty()), { below: true })));
 }

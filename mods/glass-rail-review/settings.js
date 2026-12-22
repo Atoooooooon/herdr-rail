@@ -6,7 +6,7 @@ import { scrollList, openLit } from "./list.js";
 import { hoverRow, subOpened, subLeft } from "./submenu.js";
 import { menuRow, menuHint } from "./menu-row.js";
 import { wrapLines, setWrapLines } from "./store.js";
-import { MOD, MODEL_ROW, SPLIT_MIN, BELOW, pref, setPref, pickMark, searchField, popover, toPane, subState, subAt } from "./controls.js";
+import { MOD, MODEL_ROW, BELOW, pref, setPref, pickMark, searchField, popover, toPane, subState, subAt } from "./controls.js";
 
 // Models the settings list before the search must narrow them.
 const LISTED = 200;
@@ -136,7 +136,7 @@ const note = (t, text, color = t.dim) => div().p(8).flex_none().text_size(12).fo
  *  of the panel (settingsSub), as T3's MenuSub; a pick, ←, or Escape closes it. */
 export function settingsPanel(view, t) {
   const page = view.settingsPage, locale = view.locale(), { agent, model, catalog } = view.models();
-  const split = pref("split") === true, autoAnalyze = pref("autoAnalyze") === true;
+  const split = view.splitShown(), autoAnalyze = pref("autoAnalyze") === true;
   const label = (text) => div().h(28).px(8).flex_none().flex().items_center().text_size(12).font_medium().text_color(t.dim).child(text);
   // A row without a submenu: resting on it closes the open one.
   const off = (e, cx) => settingsRest(view, null, e, cx);
@@ -153,8 +153,7 @@ export function settingsPanel(view, t) {
   const current = view.agents?.find(a => a.name === agent);
   const rows = [
     label("View"),
-    // Split needs a diff SPLIT_MIN wide: narrower, the choice is kept and the diff unified, so it shows faded.
-    choiceRow(t, "Diff", [["view-unified", "Unified", !split], ["view-split", "Split", split, view.view < SPLIT_MIN]], (id, cx) => { if ((id === "view-split") !== split) view.toggleSplit(cx); }).on_mouse_move(off),
+    choiceRow(t, "Diff", [["view-unified", "Unified", !split], ["view-split", "Split", split]], (id, cx) => { if ((id === "view-split") !== split) view.toggleSplit(cx); }).on_mouse_move(off),
     // Long lines wrap at the diff's width by default, or scroll sideways as T3's; the page's own choice, apart from Files' (store.js).
     choiceRow(t, "Lines", [["lines-scroll", "Scroll", !wrapLines()], ["lines-wrap", "Wrap", wrapLines()]], (id, cx) => {
       setWrapLines(id === "lines-wrap"); cx.notify();
@@ -225,9 +224,8 @@ function choiceRow(t, name, options, pick) {
     .child(div().flex_1().child(name))
     // As Custom snooze's segmented group (T3's ToggleGroup): an `input` track, the picked option `selected`; the others brighten on hover.
     .child(h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.input)
-      .children(options.map(([id, text, on, faded]) => div().id(id).h(24).px(10).flex().items_center().rounded(6).text_size(12).font_medium()
+      .children(options.map(([id, text, on]) => div().id(id).h(24).px(10).flex().items_center().rounded(6).text_size(12).font_medium()
         .text_color(on ? t.foreground : t.dim).when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.text_color(t.foreground)))
-        .when(Boolean(faded), el => el.opacity(0.5))
         .role("radio_button").accessibility_label(`${name}: ${text}`)
         .on_click((_e, cx) => pick(id, cx))
         .child(text))));

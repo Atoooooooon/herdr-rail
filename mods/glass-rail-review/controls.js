@@ -57,10 +57,6 @@ export const isLight = (hex) => { const n = parseInt(String(hex).slice(1, 7), 16
 // @antfu/design's opacities: op-fade for what waits for a hover, op-disabled; and its segment track and raised pill.
 export const FADED = 0.65, DISABLED = 0.3;
 
-// Responsive widths, the app's: split from SPLIT_MIN of diff (its MIN_SPLIT_WIDTH_PX; narrower, unified, the choice kept).
-// Under COMPACT the header's text buttons are icons.
-export const SPLIT_MIN = 640;
-
 // The reviewed box, drawn as the app's ReviewCheckbox: checked, partly (a folder), or not. Handlers are the caller's.
 // State "all", "some", "none", or "changed" (reviewed, then changed: the app's orange half mark).
 export function checkMark(t, state) {

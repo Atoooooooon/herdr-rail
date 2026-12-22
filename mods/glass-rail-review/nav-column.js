@@ -14,9 +14,11 @@ export const NAV_NARROW = 640;
 export const navRange = (body) => [NAV_MIN, Math.max(NAV_MIN, Math.min(NAV_MAX, body - CONTENT_MIN))];
 /** The column's width in a page `body` wide: that page's own, kept within navRange. */
 export function navWidth(body, kept = localStorage.getItem("nav.width")) {
-  const [least, most] = navRange(body);
-  return Math.min(most, Math.max(least, Number(kept) || NAV));
+  return navSize(body, false, kept).size;
 }
+
+export const navStacked = () => localStorage.getItem("nav.position") === "top";
+export const setNavStacked = stacked => localStorage.setItem("nav.position", stacked ? "top" : "right");
 
 // Open until closed on this page; under NAV_NARROW a file pick collapses `narrow` without overwriting the wide preference.
 export const navOpen = () => localStorage.getItem("nav.open") !== "false";
@@ -42,59 +44,68 @@ let drag = null;
  */
 export const treeHead = (id, head) => h_flex().id(id).h(32).mb(8).flex_none().px(12).gap(8).items_center().child(head);
 
-/**
- * The page's `content` and, while `open`, the column right of it: `head` over `list`. Its left edge drags, and the width it
- * lands at stays on this page.
- * @param {any} t @param {string} id @param {number} body @param {{ content: any, head: any, list: any, open: boolean, handle?: any }} parts
- */
-export function withNav(t, id, body, { content, head, list, open, handle }) {
-  // The content on the theme's `background`, as T3's code surface (`--code-background`); the column stays on the page's chrome.
+// The workspace can put the tree above the diff. Its height and the side
+// layout's column width have independent preferences and one drag lifecycle.
+export function navSize(body, stacked, saved) {
+  const [least, most] = stacked ? [Math.min(96, body / 2), Math.max(body / 2, body - 160)] : navRange(body);
+  const size = Math.max(least, Math.min(most, Number(saved) || (stacked ? body * 0.4 : NAV)));
+  return { least, most, size };
+}
+
+export function withNav(t, id, body, { content, head, list, open, handle, stacked = false }) {
   if (!open) return div().id(`${id}-solo`).size_full().min_w(0).bg(t.background).child(content);
-  const [least, most] = navRange(body), z = Number(settings()?.zoom) || 1, mine = drag?.id === id;
-  const width = mine ? Math.min(most, Math.max(least, drag.width)) : navWidth(body);
-  // Written once, on release. A pointer leaving the page lets go there, and so does a release outside the window, which brings
-  // neither a release nor a leave (tip.js dragGone, as the sidebar's drags).
-  const end = (cx) => {
+  const key = stacked ? "nav.height" : "nav.width", axis = stacked ? "y" : "x";
+  const { least, most, size } = navSize(body, stacked, localStorage.getItem(key));
+  const mine = drag?.id === id && drag.key === key;
+  const extent = mine ? Math.max(least, Math.min(most, drag.size)) : size;
+  const end = cx => {
     if (drag?.id !== id) return;
-    const to = Math.round(Math.min(most, Math.max(least, drag.width)));
-    drag.watch?.cancel();
+    drag.watch.cancel();
+    if (drag.size !== drag.from) localStorage.setItem(drag.key, String(Math.round(drag.size)));
     drag = null;
-    if (to !== Math.round(navWidth(body))) localStorage.setItem("nav.width", String(to));
     cx.notify();
   };
-  // Not Herdr's resizable group: it keeps its panels' sizes under its id and scales them with the page, so the column twitches
-  // on resize. The pointer's positions are zoomed pixels.
-  return h_flex().id(`${id}-split`).size_full().min_w(0)
-    .when(mine, (el) => el.cursor_col_resize())
+  const cursor = el => stacked ? el.cursor_row_resize() : el.cursor_col_resize();
+  // The virtual list needs a definite cross-axis size to measure its viewport.
+  const main = div().id(`${id}-main`).flex_1().min_w(0).min_h(0)
+    .map(el => stacked ? el.w_full() : el.h_full()).bg(t.background).child(content);
+  const nav = v_flex().id(`${id}-nav`).relative().flex_none()
+    .map(el => stacked ? el.h(extent).w_full().pb(1) : el.w(extent).h_full().pl(1))
+    .child(treeHead(`${id}-nav-head`, head))
+    .child(div().flex_1().min_h(0).child(list))
+    .child(div().id(`${id}-nav-rule`).absolute().bg(t.border).opacity(0.6)
+      .map(el => stacked ? el.bottom(0).left(0).right(0).h(1) : el.left(0).top(0).bottom(0).w(1)))
+    .child(div().id(`${id}-nav-edge`).absolute().map(cursor)
+      .map(el => stacked ? el.left(0).right(0).bottom(-3).h(6) : el.top(0).bottom(0).left(-3).w(6))
+      .hover(style => style.bg(alpha(t.accent, "40")))
+      .when(Boolean(handle), el => el.track_focus(handle).tab_index(0).accessibility_label("Resize the file tree")
+        .when(handle?.is_focused(), el => el.bg(alpha(t.accent, "40")))
+        .on_key_down((e, cx) => {
+          const next = e.key === "home" ? least : e.key === "end" ? most : e.key === (stacked ? "down" : "left") ? size + 16 : e.key === (stacked ? "up" : "right") ? size - 16 : null;
+          if (next === null) return;
+          localStorage.setItem(key, String(Math.min(most, Math.max(least, next))));
+          cx.stop_propagation(); cx.notify();
+        }))
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        const d = drag = { id, key, at: e.position[axis], from: extent, size: extent, box: null };
+        d.watch = cx.timer.every(POINTER_WATCH, cx => {
+          if (drag !== d) d.watch.cancel(); else if (dragGone(d.box)) end(cx);
+        });
+        cx.notify();
+      }));
+  return (stacked ? v_flex() : h_flex()).id(`${id}-split`).size_full().min_w(0).min_h(0)
+    .when(mine, cursor)
     .on_mouse_move((e, cx) => {
-      if (drag?.id !== id) return;
+      if (drag?.id !== id || drag.key !== key) return;
       pointerMoved(e.position); drag.box = e.bounds;
-      const to = drag.from - (e.position.x - drag.x) / z;
-      if (to !== drag.width) { drag.width = to; cx.notify(); }
+      const delta = (e.position[axis] - drag.at) / (Number(settings()?.zoom) || 1);
+      drag.size = Math.max(least, Math.min(most, drag.from + (stacked ? delta : -delta)));
+      cx.notify();
     })
     .on_mouse_up("left", (_e, cx) => end(cx))
     .on_hover((on, cx) => { if (!on) end(cx); })
-    .child(div().id(`${id}-main`).flex_1().min_w(0).h_full().bg(t.background).child(content))
-    .child(v_flex().id(`${id}-nav`).relative().w(width).flex_none().h_full().pl(1)
-      // As T3's FileExplorerPane, `border-border/60`; an element's opacity, as a theme's border may carry its own alpha.
-      .child(div().id(`${id}-nav-rule`).absolute().top(0).bottom(0).left(0).w(1).bg(t.border).opacity(0.6))
-      .child(treeHead(`${id}-nav-head`, head))
-      .child(div().flex_1().min_h(0).child(list))
-      .child(div().id(`${id}-nav-edge`).absolute().top(0).bottom(0).left(-3).w(6).cursor_col_resize()
-        .when(Boolean(handle), el => el.track_focus(handle).tab_index(0).accessibility_label("Resize the file tree")
-          .when(handle?.is_focused(), el => el.bg(alpha(t.accent, "40")))
-          .on_key_down((e, cx) => {
-            const next = e.key === "home" ? least : e.key === "end" ? most : e.key === "left" ? width + 16 : e.key === "right" ? width - 16 : null;
-            if (next === null) return;
-            localStorage.setItem("nav.width", String(Math.min(most, Math.max(least, next))));
-            cx.stop_propagation(); cx.notify();
-          }))
-        .on_mouse_down("left", (e, cx) => {
-          cx.stop_propagation();
-          const d = drag = { id, x: e.position.x, from: width, width, box: null, watch: null };
-          d.watch = cx.timer.every(POINTER_WATCH, (cx) => { if (drag !== d) d.watch.cancel(); else if (dragGone(d.box)) end(cx); });
-          cx.notify();
-        })));
+    .children(stacked ? [nav, main] : [main, nav]);
 }
 
 /** The toolbar's switch for the column, last at its right. */

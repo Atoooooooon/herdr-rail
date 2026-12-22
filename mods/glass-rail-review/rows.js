@@ -1,5 +1,6 @@
 // What the pane's diff list shows, as plain data: no gpui here, so check-pane.cjs runs it under node.
 // The daemon sends each hunk's rows already highlighted (plans/fork/04 in the jin.review fork).
+import { inlineTokens, linkChanges } from "./inline-diff.js";
 import { STARTS, WIDTHS } from "./vendor/char-width.js";
 
 // Heights on one scale: 20 a code line, 24 a hunk, 28 a group, 32 a file.
@@ -79,7 +80,7 @@ const span = (row, wide) => {
  * split past one on each half (less the rule between them), an added or removed file's split rows on the whole width. A
  * wide character takes `wideChar` measured, as `wide` columns (2 until measured). */
 export function wrapColumns(width, char, wideChar = 2 * char) {
-  const fit = (w, inset) => Math.max(8, Math.floor((w - inset - 16) / char));
+  const fit = (w, inset) => Math.max(2, Math.floor((w - inset - 16) / char));
   return { row: fit(width, codeInset(false)), pair: fit((width - 1) / 2, codeInset(true)), solo: fit(width, codeInset(true)), wide: wideChar / char };
 }
 
@@ -113,17 +114,17 @@ export function wrapRow(row, cols, wide = 2) {
   // broken before a zero-width mark or a joined character. A row that fits is as it is.
   const fits = span(row, wide) <= cols, lines = [[]];
   let narrow = 0, wides = 0, prev = 0;
-  for (const [token, color] of row.tokens) {
+  for (const [token, color, marked] of inlineTokens(row)) {
     const text = token.replaceAll("\t", "    ");
-    if (fits) { if (text) lines[0].push([text, color]); continue; }
+    if (fits) { if (text) lines[0].push([text, color, marked]); continue; }
     let start = 0;
     for (let i = 0; i < text.length;) {
       const c = text.charCodeAt(i), cp = c < 0xd800 ? c : text.codePointAt(i), w = prev === 0x200d ? 0 : cp < 0xa0 ? 1 : charWidth(cp);
       const dn = w === 2 ? 0 : w, dw = w === 2 ? 1 : 0;
-      if ((narrow || wides) && (narrow + dn) + wide * (wides + dw) > cols) { if (i > start) lines.at(-1).push([text.slice(start, i), color]); lines.push([]); start = i; narrow = wides = 0; }
+      if ((narrow || wides) && (narrow + dn) + wide * (wides + dw) > cols) { if (i > start) lines.at(-1).push([text.slice(start, i), color, marked]); lines.push([]); start = i; narrow = wides = 0; }
       narrow += dn; wides += dw; prev = cp; i += cp > 0xffff ? 2 : 1;
     }
-    if (text.length > start) lines.at(-1).push([text.slice(start), color]);
+    if (text.length > start) lines.at(-1).push([text.slice(start), color, marked]);
   }
   row.wrapAt = cols; row.wrapWide = wide; row.wrapped = lines;
   return lines;
@@ -161,7 +162,9 @@ export function clipRows(rows) {
     if (i < row.tokens.length || left < 0) {
       row.tokens = row.tokens.slice(0, i);
       const [text, ...color] = row.tokens[i - 1];
-      if (left < 0) row.tokens[i - 1] = [text.slice(0, text.length + left), ...color];
+      const end = text.length + left;
+      const cut = /[\ud800-\udbff]/.test(text.charAt(end - 1)) ? end - 1 : end;
+      row.tokens[i - 1] = [text.slice(0, cut), ...color];
     }
     measure(row);
   }
@@ -194,16 +197,19 @@ export function pageLabel(page, review) {
 }
 
 /** Context lines on both sides; a run of deletions faces the additions that follow it. */
-export function pairRows(rows) {
+export function pairRows(rows, split = true) {
   const pairs = [];
   for (let i = 0; i < rows.length;) {
-    if (rows[i].kind === " ") { pairs.push({ left: rows[i], right: rows[i] }); i++; continue; }
+    if (rows[i].kind !== "-" && rows[i].kind !== "+") { if (split) pairs.push({ left: rows[i], right: rows[i] }); i++; continue; }
     const dels = [], adds = [];
     while (i < rows.length && rows[i].kind === "-") dels.push(rows[i++]);
     while (i < rows.length && rows[i].kind === "+") adds.push(rows[i++]);
-    for (let k = 0; k < Math.max(dels.length, adds.length); k++) pairs.push({ left: dels[k], right: adds[k] });
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
+      linkChanges(dels[k], adds[k]);
+      if (split) pairs.push({ left: dels[k], right: adds[k] });
+    }
   }
-  return pairs;
+  return split ? pairs : rows;
 }
 
 /** The width a note's text wraps at, past the row's or card's padding and the mark before it. */
@@ -285,7 +291,7 @@ function fileItems(path, file, notes, whole, split, width, wrap) {
   }
   for (const [h, hunk] of hunks.entries()) {
     if (hunk.header) push({ key: `h:${path}:${h}`, kind: "hunk", text: hunk.header }, HUNK);
-    const lines = split && !solo ? pairRows(hunk.rows) : hunk.rows;
+    const lines = solo ? hunk.rows : pairRows(hunk.rows, split);
     let run = /** @type {any} */ (null);
     for (const [r, line] of lines.entries()) {
       if (!run || run.lines.length === RUN) { run = { key: `r:${path}:${h}:${r}`, kind, lines: [], path, size: 0 }; items.push(run); }

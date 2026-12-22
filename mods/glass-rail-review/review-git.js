@@ -96,3 +96,49 @@ export async function readRefs(root) {
     .filter(parts => parts.length > 2 && parts.at(-1) !== "HEAD")
     .map(([, kind, ...rest]) => ({ name: rest.join("/"), remote: kind === "remotes" ? rest[0] : null }));
 }
+
+// Inspect only projects and project groups, including symlinked groups. A .git file
+// (linked worktree) is a boundary just like a .git directory.
+const DISCOVER = String.raw`
+emit() {
+  (cd -P "./$1" && printf '%s\000%s\000' "$PWD" "$1")
+}
+for group in *; do
+  [ -d "$group" ] && [ "$group" != node_modules ] || continue
+  if [ -e "$group/.git" ]; then
+    emit "$group" || exit 1
+  else
+    for repo in "$group"/*; do
+      [ -e "$repo/.git" ] || continue
+      emit "$repo" || exit 1
+    done
+  fi
+done
+`;
+
+export async function workspaceRepos(folder) {
+  const scan = await exec("sh", ["-c", DISCOVER], { cwd: folder });
+  if (scan.code !== 0) throw new Error(scan.stderr || "Cannot list workspace repositories.");
+  const paths = scan.stdout.split("\0"), roots = new Map();
+  for (let i = 0; i + 1 < paths.length; i += 2) {
+    if (!roots.has(paths[i])) roots.set(paths[i], paths[i + 1]);
+  }
+  const repos = [];
+  for (const [root, label] of roots) {
+    const status = await git(root, ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"]);
+    if (status.code !== 0) {
+      repos.push({ root, label, files: [], error: status.stderr.trim() || "Git status failed" });
+      continue;
+    }
+    const [head, ...entries] = status.stdout.split("\0");
+    const branch = head.slice(3).split("...")[0].replace(/^No commits yet on /, "").replace(/^HEAD .*/, "HEAD");
+    const files = [];
+    for (let i = 0; i < entries.length && entries[i]; i++) {
+      const xy = entries[i].slice(0, 2).trim();
+      files.push({ path: entries[i].slice(3), status: xy === "??" ? "A" : xy[0] });
+      if (/^[RC]/.test(xy)) i++; // -z gives the original path in the next field.
+    }
+    repos.push({ root, label, branch, files });
+  }
+  return repos.sort((a, b) => Number(Boolean(b.files.length)) - Number(Boolean(a.files.length)));
+}
