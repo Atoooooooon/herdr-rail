@@ -171,7 +171,7 @@
                   },
                   "header": {
                     "content": {
-                      "mod": "pane"
+                      "mod": "glass-rail-pane"
                     },
                     "height": 30,
                     "position": "top",
@@ -188,7 +188,6 @@
                 "px": 480
               },
               "min": 280,
-              "max": 900,
               "background": "#15171dc2",
               "border": {
                 "width": 1,

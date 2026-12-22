@@ -1,3 +1,4 @@
+import { run, shared } from "herdr";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { LU, COMPACT, HEADER, button, popover } from "./controls.js";
@@ -5,6 +6,7 @@ import { ghostButton, GROUP_GAP } from "./button.js";
 import { trigger } from "./trigger.js";
 import { tip } from "./tip.js";
 import { popupClosed } from "./review-menu.js";
+import { treeOf } from "./files.js";
 import { scopeHeader } from "./scope-header.js";
 import { navStacked, setNavStacked, navToggle, setNavOpen, NAV_NARROW } from "./nav-column.js";
 
@@ -60,13 +62,23 @@ export function head(view) {
       : view.analyzing() ? { text: "Analyzing…", pops: "status" }
       : error ? { text: "Analysis failed", lead: `${LU}/circle-alert.svg`, color: "ansi1", pops: "status" }
       : { text: a.state === "none" ? "Analyze with AI" : "Re-analyze", lead: `${LU}/sparkles.svg`, note: a.state === "outdated" ? "(outdated)" : null, run: (cx) => view.analyze(cx, a.state === "current") };
-    buttons.push({ id: "analyze", ...analyze, ...compact && { text: null, icon: analyze.lead ?? `${LU}/sparkles.svg`, label: analyze.text } });
-    buttons.push({ id: "fold-menu", icon: `${LU}/chevrons-up-down.svg`, label: "Expand or collapse files", pops: "fold" });
+    if (files.length || view.analyzing() || error) buttons.push({ id: "analyze", ...analyze, ...compact && { text: null, icon: analyze.lead ?? `${LU}/sparkles.svg`, label: analyze.text } });
+    const hasTree = view.workspace && view.treeOpen() && treeOf(view).some(row => row.count);
+    if (files.length || hasTree) buttons.push({ id: "fold-menu", icon: `${LU}/chevrons-up-down.svg`, label: "Expand or collapse changes", pops: "fold" });
   }
   // The view (unified or split, lines wrapped or scrolled) is set in the settings, with the analysis.
   buttons.push({ id: "settings", icon: "mods/glass-rail-review/icons/settings.svg", label: "Settings", pops: "settings" });
   // The diff shown is named by the scope button, which leads the header (scope-header.js).
   return { parts, buttons };
+}
+
+export function maximizeButton(view, t) {
+  const wide = shared("glass-rail-tabs.maximized")?.target === "review";
+  const label = wide ? "Restore workspace" : "Maximize Review";
+  return tip(view, t, "review-maximize", label, ghostButton(view, t, "review-maximize", {
+    icon: `mods/glass-rail-pane/${wide ? "unzoom" : "zoom"}.svg`, label, size: "sm", iconSize: 14, surface: "chrome",
+    act: () => run("glass-rail-tabs.maximize-review"),
+  }), { below: true });
 }
 
 export function header(view, t, head) {
@@ -84,6 +96,7 @@ export function header(view, t, head) {
     .children(words.map(b => button(view, t, b.id, b.text, b.pops ? (cx, keys) => view.togglePopup(b.pops, cx, keys) : b.run,
       { after: b.after, icon: b.lead, iconSize: 14, color: t[b.color], note: b.note, pops: b.pops, size: "sm", surface: "chrome" })))
     .child(h_flex().id("review-tools").flex_none().gap(GROUP_GAP).items_center()
+      .child(maximizeButton(view, t))
       .children(icons.map(b => {
         const run = b.pops ? (cx, keys) => view.togglePopup(b.pops, cx, keys) : b.run;
         // An icon alone says what it does in its label.

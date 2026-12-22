@@ -4,7 +4,7 @@
 // the panel buttons. Blocks after it in its row (a mod's own panel button) get the edge.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, focused } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, focused } from "herdr";
 
 import { Engine } from "./engine.js";
 import { readState, loadConfig } from "./state.js";
@@ -43,6 +43,8 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+const MAXIMIZED = "glass-rail-tabs.maximized";
+
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
@@ -58,7 +60,8 @@ export default class Tabs extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "toggle") this.togglePanel("asks");
+        if (c === "maximize-terminal" || c === "maximize-review") this.maximize(c.slice("maximize-".length));
+        else if (c === "toggle") this.togglePanel("asks");
         else if (c === "review") this.togglePanel("review");
         else if (c === "open") this.togglePanel("asks", true);
         else if (c === "recheck") this.engine.recheck();
@@ -67,9 +70,38 @@ export default class Tabs extends View {
     });
   }
 
+  // Only the tab strip stays mounted and visible in both layouts. Keep its
+  // per-space panel preference separate from these temporary visibility changes.
+  maximize(target) {
+    const saved = shared(MAXIMIZED);
+    if (saved) return this.restore(saved);
+    const root = layout(), panel = find(root, "panel"), main = find(root, "main");
+    if (!panel || !main || main.hidden) return;
+    if (target === "review" && (panel.hidden || find(root, "panel-body")?.active !== "review")) return;
+    const sidebar = find(root, "sidebar");
+    setShared(MAXIMIZED, { target, tab: this.selected ?? null, sidebar: Boolean(sidebar && !sidebar.hidden),
+      panel: !panel.hidden, size: panel.size });
+    if (sidebar && !sidebar.hidden) run("layout.hide", { id: "sidebar" });
+    if (target === "review") {
+      run("layout.resize", { id: "panel", weight: 1 });
+      run("layout.hide", { id: "main" });
+    } else if (!panel.hidden) run("layout.hide", { id: "panel" });
+  }
+
+  restore(saved) {
+    if (saved.target === "review") {
+      run("layout.show", { id: "main" });
+      run("layout.resize", { id: "panel", ...saved.size });
+    } else if (saved.panel) run("layout.show", { id: "panel" });
+    if (saved.sidebar) run("layout.show", { id: "sidebar" });
+    setShared(MAXIMIZED, null);
+  }
+
   togglePanel(id, forceOpen) {
     const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
     const on = panel && !panel.hidden && body?.active === id;
+    const saved = shared(MAXIMIZED);
+    if (saved) this.restore(saved);
     if (on && !forceOpen) run("layout.hide", { id: "panel" });
     else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
   }
@@ -100,7 +132,16 @@ export default class Tabs extends View {
   // The side panel is remembered per space: switching shows that space's choice
   // (closed if it never had one), and opening or closing it records it.
   syncPanel(space, panel, body, enabled) {
-    if (!space || !panel) return;
+    if (!panel || !body) return;
+    const saved = shared(MAXIMIZED);
+    if (saved) {
+      // Tab changes, keyboard close and panels opened outside the tab strip
+      // must also leave a visible workspace and a reachable restore button.
+      const left = saved.target === "review" ? panel.hidden || body.active !== "review" : !panel.hidden;
+      if (saved.tab !== (this.selected ?? null) || left) this.restore(saved);
+      return;
+    }
+    if (!space) return;
     const now = panel.hidden ? null : body?.active ?? null;
     if (space.id !== this.space) {
       const first = this.space === undefined;

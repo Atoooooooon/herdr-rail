@@ -33,8 +33,8 @@ Use the repository root as one Herdr layout folder. Copy `layouts/herdr-glass-ra
 | Root row | Place the sidebar and work columns side by side. Use the bundled Graphite JPEG at cover scale and the matching 16-color terminal palette. |
 | Sidebar | Mount `glass-rail-chrome` in brand and again with `footer` true. Stack `glass-rail-spaces` and `glass-rail-agents` in sidebar-lists. Use spaces(), agents(), terminals(), space.select, pane.focus and layout.resize. |
 | Work column | Put `glass-rail-tabs` in tab-strip, then work-body and `glass-rail-status`. Tabs owns the Asks engine and uses layout.select, layout.show and layout.hide. |
-| Work body | Place the active tab with the shipped pane header beside panel. Its panel-body stack has files, review and asks slots using shipped files, `glass-rail-review` and `glass-rail-asks`. Keep those slot IDs when naming the modules. |
-| Appearance | Open `glass-rail-bg` from the footer. Read the active layout, update the chosen image or alpha values and write it back with a conflict check. The optional header and notification modules are `glass-rail-pane` and `glass-rail-toast`. |
+| Work body | Place the active tab with the glass-rail-pane header beside panel. Leave the panel width uncapped so Review can fill the workspace. Its panel-body stack has files, review and asks slots using shipped files, `glass-rail-review` and `glass-rail-asks`. Keep those slot IDs when naming the modules. |
+| Appearance | Open `glass-rail-bg` from the footer. Read the active layout, update the chosen image or alpha values and write it back with a conflict check. Use `glass-rail-pane` for single-terminal maximize and leave `glass-rail-toast` optional. |
 
 Git and hc supply workspace metadata. The Asks engine and panel share question state. Use hc to read Codex screens and deliver answers. The optional Claude or Codex classifier is off by default. Review talks to the local jin.review daemon. The appearance panel uses the backgrounds folder and bundled presets. See NOTICE for art and code credits.
 

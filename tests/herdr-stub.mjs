@@ -3,7 +3,7 @@
 // shared store (an in-memory map, so state.js's update()/readState() work).
 const H = (globalThis.__herdr ??= {});
 export const resetHerdr = () => Object.assign(H, {
-  store: new Map(), terminals: [], agents: [], focused: null, notices: [],
+  layout: {}, run: () => null, store: new Map(), terminals: [], agents: [], focused: null, notices: [],
   exec: async () => ({ code: 127, stdout: "", stderr: "not found" }),
   hc: async () => ({ code: 0, stdout: "", stderr: "" }),
 });
@@ -20,9 +20,9 @@ export const focused = () => H.focused;
 export const exec = (cmd, args, opts) => H.exec(cmd, args ?? [], opts);
 export const hc = (args) => H.hc(args ?? []);
 export const notify = (n) => { H.notices.push(n); };
-export const run = () => null;
+export const run = (...args) => H.run(...args);
 export const theme = () => ({});
-export const layout = () => ({});
+export const layout = () => H.layout;
 export const nextCommand = () => new Promise(() => {});
 export const settings = () => ({});
 export const props = () => ({});

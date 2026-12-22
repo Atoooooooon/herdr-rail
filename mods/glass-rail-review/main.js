@@ -22,7 +22,7 @@ import { groupTabs } from "./groups.js";
 import { loadingState, emptyState, errorBar } from "./panel-states.js";
 import { navStacked, navToggle, withNav, navOpen, navShown } from "./nav-column.js";
 import { setReviewed, headerPress, diffView, hbars, foldMenu } from "./diff.js";
-import { analysisStatus, statusPanel, head, header } from "./header.js";
+import { analysisStatus, statusPanel, head, header, maximizeButton } from "./header.js";
 import { reviewKey } from "./keys.js";
 import { wrapLines } from "./store.js";
 import { initMenu, closeMenu, menuView, closeMenus } from "./menus.js";
@@ -92,7 +92,8 @@ export default class ReviewPanel extends View {
     // Analysis status keeps going for every space's Review tab and bar. Full refresh runs only while Review is seen.
     const each = (f) => { for (const s of this.bySpace.values()) f(s); };
     cx.timer.every(1500, (cx) => each(s => { if (s.analyzing()) s.poll(cx); }));
-    cx.timer.every(15000, (cx) => each(s => s.refresh(cx)));
+    // A slow scan must finish before another periodic read is due.
+    cx.timer.every(15000, (cx) => each(s => { if (!s.workspace?.busy) s.refresh(cx); }));
     // Unseen, a review is due a read, which follows within a second of it being seen again. A space closed leaves nothing.
     cx.timer.every(1000, (cx) => {
       const byId = new Map(spaces().map(s => [s.id, s]));
@@ -101,7 +102,7 @@ export default class ReviewPanel extends View {
         if (!sp || !s.surfaceAlive()) { s.evict(); this.bySpace.delete(id); if (this.front === s) this.front = null; }
         else if (!s.readable()) s.deferRead();
         else if (s.noRepo && !s.root && !s.loading) { if (!sp.machine && workFolder(id) !== s.startFolder) s.start(sp, cx); }
-        else if (s.dirty) s.load(cx);
+        else if (s.dirty) s.refresh(cx);
       }
     });
     // Scrolling redraws only the list. What the rest shows of where it is - the aside's group, the files and groups in view,
@@ -132,18 +133,21 @@ export default class ReviewPanel extends View {
     if (!s) { s = Object.create(panel); s.begin(space.id, folder); panel.bySpace.set(space.id, s); }
     // Shown after another: the latest again, on its own timer, as is its list's scroll and its first read: none can start
     // while drawing (gpui-kit.d.ts). A request in that draw has asked for a read already.
-    if (panel.front !== s) { panel.front = s; cx.timer.after(0, (cx) => panel.bring(s, space, cx)); }
+    const tab = space.tabs.find(t => t.active)?.id;
+    if (panel.front !== s || s.tab !== tab) { s.tab = tab; panel.front = s; cx.timer.after(0, (cx) => panel.bring(s, space, cx)); }
     return s;
   }
 
   bring(s, space, cx) {
-    if (this.bySpace.get(s.space) !== s) return;
+    if (this.bySpace.get(s.space) !== s || this.front !== s) return;
     this.bySpace.delete(s.space); this.bySpace.set(s.space, s);
     [...this.bySpace.values()].slice(0, -KEEP).forEach(old => old.evict());
     if (!s.scroll) {
       s.evicted = false; s.scroll = VirtualListScrollHandle.new();
-      if (!s.root) s.start(space, cx); else if (!s.loading && !s.review) s.load(cx);
-    }
+      if (!s.root) s.start(space, cx);
+      else if (s.dirty) s.refresh(cx);
+      else if (!s.loading && !s.review) s.load(cx);
+    } else if (s.workspace || s.page) s.refresh(cx);
     cx.notify();
   }
 
@@ -222,8 +226,10 @@ export default class ReviewPanel extends View {
 
   scanWorkspace(cx) {
     const tree = this.workspace;
-    if (tree.busy) return;
+    if (tree.busy) { tree.again = true; return; }
+    tree.again = false;
     tree.busy = true;
+    cx.notify();
     cx.spawn(async cx => {
       try {
         tree.repos = await workspaceRepos(this.dockFolder);
@@ -237,14 +243,23 @@ export default class ReviewPanel extends View {
       // A file pick may have transferred this tree to a new review during the scan.
       const current = this.panel.bySpace.get(this.space);
       if (!current || current.evicted || current.workspace !== tree) return;
-      if (!current.root && tree.repos.length) {
-        const first = tree.repos.find(r => !r.error);
-        if (first) return current.chooseRepo(first.root, first.files[0]?.path, cx);
+      if (tree.again) return current.refresh(cx);
+      if (!tree.error) {
+        const active = tree.repos.find(r => r.root === current.root);
+        const changed = tree.repos.find(r => r.files.length);
+        // Keep explicit history pages. On a clean worktree, move to the
+        // next change or read the empty diff so history stays accessible.
+        const target = active && (current.page !== "/worktree" || active.files.length)
+          ? active : changed ?? active ?? tree.repos.find(r => !r.error);
+        if (target && target !== active) return current.showRepo(target.root, target.files[0]?.path, cx);
+        if (!target && !tree.repos.length) {
+          current.workspace = null;
+          current.noRepo = true;
+          current.page = current.root = null;
+          current.forget();
+        }
       }
-      if (!current.root && !tree.repos.length && !tree.error) {
-        current.workspace = null;
-        current.noRepo = true;
-      }
+      if (current.root) current.load(cx);
       cx.notify();
     });
   }
@@ -253,8 +268,13 @@ export default class ReviewPanel extends View {
     if (this.root === root && this.page === "/worktree") {
       if (path && this.fileAt(path)) return this.select(path, cx);
       this.restoreTo = path;
-      return this.load(cx);
+      return this.refresh(cx);
     }
+    const next = this.showRepo(root, path, cx);
+    next.dirty = true;
+  }
+
+  showRepo(root, path, cx) {
     // Keep the workspace scroll and folds. Isolate the previous daemon reads,
     // marks and scope state in their old view just as on a folder change.
     const next = Object.create(this.panel);
@@ -267,6 +287,7 @@ export default class ReviewPanel extends View {
     this.evict();
     this.panel.bySpace.set(this.space, next);
     cx.notify();
+    return next;
   }
 
   open(page, cx) {
@@ -310,7 +331,8 @@ export default class ReviewPanel extends View {
 
   refresh(cx) {
     if (!this.readable()) return this.deferRead();
-    if (this.workspace && this.onScreen()) this.scanWorkspace(cx);
+    this.dirty = false;
+    if (this.workspace) return this.scanWorkspace(cx);
     this.load(cx);
   }
 
@@ -525,6 +547,7 @@ export default class ReviewPanel extends View {
     const note = (body) => v_flex().id("review-pane").size_full().text_color(t.foreground).text_size(12)
       .child(h_flex().id("review-header").h(HEADER).flex_none().px(12).gap(8).items_center()
         .child(div().id("review-title").flex_1().pl(8).font_medium().child("Review"))
+        .child(maximizeButton(this, t))
         .child(navToggle(this, t, "mods/glass-rail-review", "review-nav-toggle", this.navOpen, () => {}, true)))
       .child(div().id("review-note").flex_1().min_h(0).child(body));
     const starting = () => note(loadingState("mods/glass-rail-review", t, "review-loading", "Loading the review…"));
@@ -609,6 +632,8 @@ export default class ReviewPanel extends View {
       .child(div().flex_1().min_h(0)
         .when(Boolean(this.review), el => el.child(diffView(this, t)))
         .when(!this.review && !this.error, el => el.child(loadingState("mods/glass-rail-review", t, "review-loading", "Loading the review…"))));
+    const tools = this.head();
+    if (this.popup === "fold" && !tools.buttons.some(b => b.pops === "fold")) this.popup = null;
     return v_flex().id("review-pane").relative().size_full().min_h(0).text_color(t.foreground).text_size(12)
       // cmd-w and cmd-t are keys.json's (mod:review): review.close, t3-chrome.surface-menu.
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
@@ -619,7 +644,7 @@ export default class ReviewPanel extends View {
         const width = size.width / zoom(), height = size.height / zoom();
         if (Math.abs(width - this.width) >= 1 || Math.abs(height - this.height) >= 1) { this.width = width; this.height = height; cx.notify(); }
       })
-      .child(header(this, t, this.head()))
+      .child(header(this, t, tools))
       .when(Boolean(this.workspace?.error), el => el.child(errorBar(t, "workspace-error", this.workspace.error, cx => this.scanWorkspace(cx), this)))
       .when(!stacked && Boolean(tabs), el => el.child(tabs))
       .child(div().flex_1().min_h(0).child(withNav(t, "review", stacked ? this.height - HEADER : this.width, {

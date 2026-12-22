@@ -6,9 +6,10 @@
 // the terminal's title, the folder, and the agent's status; buttons split, zoom and close
 // this pane. Props from the app: { pane, terminal }. Click: focus the pane.
 
+import { alpha } from "./color.js";
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout } from "herdr";
+import { panes, props, run, theme, home, layout, shared } from "herdr";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -40,10 +41,6 @@ function folder(cwd) {
 export default class Pane extends View {
   init() { this.hovered = false; }
 
-  me() {
-    return panes().find((p) => p.pane === props()?.pane);
-  }
-
   button(t, id, icon, command, args) {
     return div()
       .id(id)
@@ -60,13 +57,16 @@ export default class Pane extends View {
 
   render(cx) {
     const t = theme();
-    const p = this.me();
+    const all = panes(), id = props()?.pane;
+    const p = all.find(p => p.pane === id);
     if (!p) return div();
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";
+    const maximized = shared("glass-rail-tabs.maximized")?.target === "terminal";
+    const zoomTab = !maximized && (p.zoomed || all.some(other => other.tab === p.tab && other.pane !== pane));
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -85,12 +85,13 @@ export default class Pane extends View {
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
+      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(alpha(t.blocked, "26")).text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
+        .child(this.button(t, `ph-z-${pane}`, maximized || p.zoomed ? "unzoom" : "zoom",
+          zoomTab ? "pane.zoom" : "glass-rail-tabs.maximize-terminal", zoomTab ? { pane } : {}))
         .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
   }
 }

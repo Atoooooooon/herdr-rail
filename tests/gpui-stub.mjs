@@ -6,5 +6,5 @@ export const div = () => chain(), svg = () => chain(), image = () => chain(), v_
 export const Input = { new: () => chain() };
 export const InputState = { new: () => ({ on() {}, value: () => "", set_value() {}, focus() {} }) };
 export const Popup = { new: () => chain() };
-export const PathBuilder = chain(), VirtualListScrollHandle = chain(), Switch = chain();
+export const ScrollHandle = chain(), PathBuilder = chain(), VirtualListScrollHandle = chain(), Switch = chain();
 export const TextView = chain(), Scrollbar = chain(), v_virtual_list = chain();

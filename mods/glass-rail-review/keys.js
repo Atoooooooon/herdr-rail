@@ -1,6 +1,6 @@
 import { step, menuJump } from "./list.js";
 import { settingsBack, submitModel } from "./settings.js";
-import { FOLDS, foldAll } from "./diff.js";
+import { foldOptions, foldAll } from "./diff.js";
 import { scopeKey } from "./scope-header.js";
 import { treeKey, revealRow } from "./file-tree.js";
 import { TREE, toggleDir, pickGroup, pickWorkspace, selectedPath } from "./files.js";
@@ -27,10 +27,11 @@ export function reviewKey(view, e, cx) {
     return;
   }
   if (view.popup === "fold") {
+    const folds = foldOptions(view);
     if (e.keystroke === "escape") view.closePopup(cx);
-    else if (e.key === "enter" || e.key === "space") { if (view.review && !view.switching && FOLDS[view.foldAt]) foldAll(view, FOLDS[view.foldAt], cx); }
+    else if (e.key === "enter" || e.key === "space") { if (view.review && !view.switching && folds[view.foldAt]) foldAll(view, folds[view.foldAt], cx); }
     else {
-      const to = menuJump(view, e, FOLDS.map(fold => fold.label), view.foldAt);
+      const to = menuJump(view, e, folds.map(fold => fold.label), view.foldAt);
       if (to < 0) return;
       view.foldAt = to;
     }

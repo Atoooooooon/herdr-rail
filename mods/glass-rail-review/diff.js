@@ -6,7 +6,8 @@ import { inlineTokens } from "./inline-diff.js";
 import { codeInset, FILE, noteWidth, ROW, wrapRow } from "./rows.js";
 import { canFull } from "./review-load.js";
 import { LU, mono, zoom, isLight, checkMark, diffStats, popover } from "./controls.js";
-import { fileStatus } from "./files.js";
+import { treeFoldAction } from "./workspace-tree.js";
+import { fileStatus, treeOf } from "./files.js";
 import { emptyState } from "./panel-states.js";
 import { holdWidth } from "./nav-column.js";
 import { alpha } from "./color.js";
@@ -22,12 +23,24 @@ const measureRun = (id, text, set) => div().id(id).absolute().top(0).left(0).opa
 const BARS_LINGER = 1000;
 
 // As the app's DiffCollapseMenu: every file of the diff at once, not just the group shown.
-export const FOLDS = [
-  { id: "expand-all", label: "Expand all files", icon: "unfold-vertical", collapse: false, applies: () => true },
-  { id: "collapse-all", label: "Collapse all files", icon: "fold-vertical", collapse: true, applies: () => true },
-  { id: "collapse-reviewed", label: "Collapse reviewed files", icon: "square-check", collapse: true, applies: f => f.reviewed && !f.changed },
-  { id: "collapse-tests", label: "Collapse test files", icon: "flask-conical", collapse: true, applies: f => f.test },
+const FOLDS = [
+  { id: "expand-all", label: "Expand all diffs", icon: "unfold-vertical", collapse: false, applies: () => true },
+  { id: "collapse-all", label: "Collapse all diffs", icon: "fold-vertical", collapse: true, applies: () => true },
+  { id: "collapse-reviewed", label: "Collapse reviewed diffs", icon: "square-check", collapse: true, applies: f => f.reviewed && !f.changed },
+  { id: "collapse-tests", label: "Collapse test diffs", icon: "flask-conical", collapse: true, applies: f => f.test },
 ];
+
+// Mouse and keyboard share the same choices. Only offer changes that
+// affect the open tree or the current repository's diff.
+export function foldOptions(view) {
+  const files = view.review?.files ?? [];
+  const options = FOLDS.filter(f => files.some(file => f.applies(file) && view.collapsed.has(file.path) !== f.collapse));
+  if (view.workspace && view.treeOpen()) {
+    const action = treeFoldAction(view.workspace, treeOf(view));
+    if (action) options.unshift(action);
+  }
+  return options;
+}
 
 // The most colored elements a line draws: each is a div, and a view of lines dense with them can outrun a render.
 // shortcut: 400 is a guess under the 50 ms a render gets; calibrate on a dense line in Herdr.
@@ -51,7 +64,11 @@ function spans(tokens) {
 }
 
 // The file at the view's top (or its group's header) is brought back there, as folding the bodies above it would carry the view elsewhere.
-export function foldAll(view, { collapse, applies }, cx) {
+export function foldAll(view, { collapse, applies, run }, cx) {
+  if (run) {
+    run();
+    return view.closePopup(cx);
+  }
   const top = (view.itemList ?? [])[view.visible?.start ?? 0];
   const anchor = top && (top.kind === "group" ? top.key : `f:${top.path}`);
   for (const f of view.review.files) if (applies(f)) collapse ? view.collapsed.add(f.path) : view.collapsed.delete(f.path);
@@ -62,7 +79,7 @@ export function foldAll(view, { collapse, applies }, cx) {
 
 export function foldMenu(view, t) {
   return popover(view, t, "review-fold-menu").min_w(160).p(4)
-    .children(FOLDS.map((fold, i) => h_flex().id(`fold-${fold.id}`).h(28).px(8).gap(8).items_center().rounded(4)
+    .children(foldOptions(view).map((fold, i) => h_flex().id(`fold-${fold.id}`).h(28).px(8).gap(8).items_center().rounded(4)
       .when(i === view.foldAt, el => el.bg(t.selected)).on_hover((on, cx) => { if (on && view.foldAt !== i) { view.foldAt = i; cx.notify(); } })
       .role("button").accessibility_label(fold.label).on_click((_e, cx) => foldAll(view, fold, cx))
       .child(svg(`${LU}/${fold.icon}.svg`).size(16).mx(-2).flex_none().text_color(t.dim))

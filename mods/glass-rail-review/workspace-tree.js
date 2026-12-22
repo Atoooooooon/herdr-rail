@@ -1,19 +1,26 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { treeRow, treeRows, pathEntries, sortEntries } from "./file-tree.js";
-import { foldAllButton } from "./nav-column.js";
+import { tip } from "./tip.js";
 import { ghostButton } from "./button.js";
 import { alpha } from "./color.js";
 
 const MOD = "mods/glass-rail-review";
 
-// Absolute keys keep identical relative paths in different checkouts independent.
-// Only the active review owns marks. Other repositories just advertise Git status.
+// Keep discovery separate from the visible Changes list. A comparison only
+// replaces the active repository's worktree, never the other repositories.
+function workspaceChanges(tree, root, review, worktree) {
+  const changes = [];
+  for (const repo of tree.repos) {
+    const files = repo.root === root && review && !worktree ? review.files : repo.files;
+    if (files.length || repo.error) changes.push({ repo, files });
+  }
+  return changes;
+}
+
 export function workspaceRows(tree, root, review, worktree) {
   const rows = [];
-  for (const repo of tree.repos) {
-    const active = repo.root === root && review;
-    const files = active && !worktree ? review.files : repo.files;
+  for (const { repo, files } of workspaceChanges(tree, root, review, worktree)) {
     const open = !tree.closed.has(repo.root) && files.length > 0;
     rows.push({ repo, path: repo.root, name: repo.label, depth: 0, dir: true, open, count: files.length });
     if (!open) continue;
@@ -31,24 +38,33 @@ export function workspaceRows(tree, root, review, worktree) {
   return rows;
 }
 
+export function treeFoldAction(tree, rows) {
+  const dirs = rows.filter(row => row.dir && row.count !== 0);
+  if (!dirs.length) return null;
+  const collapse = dirs.every(row => row.open);
+  return { id: "tree", label: collapse ? "Collapse change tree" : "Expand change tree", icon: "folder-tree",
+    run() {
+      tree.closed = new Set(collapse ? dirs.filter(row => !row.real).map(row => row.path) : []);
+      tree.rows = null;
+    } };
+}
+
 export function workspaceHead(view, t) {
   const tree = view.workspace;
-  const files = repo => repo.root === view.root && view.review && view.page !== "/worktree" ? view.review.files : repo.files;
-  const folded = tree.closed.size > 0;
-  const count = tree.repos.reduce((n, r) => n + files(r).length, 0);
+  const changes = workspaceChanges(tree, view.root, view.review, view.page === "/worktree");
+  const count = changes.reduce((n, r) => n + r.files.length, 0);
+  const tool = (id, label, options) => tip(view, t, id, label, ghostButton(view, t, id, { label, ...options }), { below: true });
+  const canGroup = changes.some(r => r.files.some(f => f.path.includes("/")));
   return h_flex().flex_1().min_w(0).gap(5).items_center()
     .child(div().font_medium().child("Changes"))
     .child(div().text_color(t.dim).text_size(11).child(String(count)))
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).text_size(11)
-      .child(tree.repos.find(r => r.root === view.root)?.label ?? ""))
-    .child(ghostButton(view, t, "workspace-folders", { icon: `${MOD}/icons/folder-open.svg`, label: "Group by folder",
-      on: tree.folders, act: cx => { tree.folders = !tree.folders; tree.rows = null; cx.notify(); } }))
-    .child(ghostButton(view, t, "refresh-repos", { icon: `${MOD}/icons/refresh-cw.svg`, label: "Refresh", disabled: tree.busy,
-      act: cx => { view.scanWorkspace(cx); view.load(cx); } }))
-    .child(foldAllButton(view, t, MOD, "fold-repos", folded, cx => {
-      tree.closed = new Set(folded ? [] : tree.repos.filter(r => files(r).length).map(r => r.root));
-      tree.rows = null; cx.notify();
-    }));
+      .child(tree.busy ? "Refreshing…" : changes.find(r => r.repo.root === view.root)?.repo.label ?? ""))
+    .when(canGroup, el => el.child(tool("workspace-folders", tree.folders ? "Show flat list" : "Group by folder", {
+      icon: `${MOD}/icons/folder-open.svg`, on: tree.folders,
+      act: cx => { tree.folders = !tree.folders; tree.rows = null; cx.notify(); } })))
+    .child(tool("refresh-repos", "Refresh changes and diff", { icon: `${MOD}/icons/refresh-cw.svg`,
+      disabled: tree.busy, act: cx => view.refresh(cx) }));
 }
 
 export function repoRow(t, row, id, active, focused) {
