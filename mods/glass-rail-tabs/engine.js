@@ -3,7 +3,7 @@
 // report parsers live in parse.js (no Herdr import), so they can be tested with plain Node.
 import { terminals, agents, focused, hc, exec, notify, appHome } from "herdr";
 import { readState, update, hash, statusOf, reportOf, msgOf, agentName, wizardOn, declinedOn, logAnswer, MAX_ASKS, KEEP_MS } from "./state.js";
-import { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage } from "./parse.js";
+import { queueTranscript, SCHEMA, normalize, parseScreen, parseReport, parseLastMessage } from "./parse.js";
 export { SCHEMA, normalize, parseScreen, parseReport, parseLastMessage, parseClaudeMessage, parseCodexMessage } from "./parse.js";
 const MAX_CHECKED = 300;
 // The card shown when neither the Claude Code nor the Codex CLI is on the machine.
@@ -26,7 +26,7 @@ export class Engine {
     // Codex queues input while still working. Its title blinks between [ ! ] and [ . ].
     const queued = new Set(list.filter((a) => a.app === "codex" && a.status === "working"
       && /^\[ [!.] \] Action Required(?: \||$)/.test(a.title)).map((a) => a.address));
-    const fresh = [], stopped = [], toCheck = [], healed = [];
+    const previews = [], closing = [], fresh = [], stopped = [], toCheck = [], healed = [];
     update((s) => {
       // A dismissed queue belongs to this request, not every question in a long turn.
       for (const a of s.asks) {
@@ -37,11 +37,15 @@ export class Engine {
         const action = queued.has(t.address) && statusOf(t) === "working";
         if (!action && statusOf(t) !== "blocked") continue;
         const msg = msgOf(t);
-        const id = `${t.address}:${t.turn ?? 0}:${action ? "action" : hash(msg)}`;
-        const known = s.asks.find((a) => a.id === id);
+        // Several requests can share one turn. Never reuse an old card's editor or receipt.
+        const id = `${t.address}:${t.turn ?? 0}:${action ? "action:" + now : hash(msg)}`;
+        const known = action
+          ? s.asks.find(a => a.source === "title" && a.address === t.address && a.turn === (t.turn ?? 0)
+              && (a.state === "pending" || a.state === "dismissed"))
+          : s.asks.find(a => a.id === id);
         if (known) {
           // Marked stale while the dialog is in fact still up (a reload, a slow report): bring it back.
-          if (known.state === "stale") { if (action) known.detected_at = now; known.state = "pending"; known.note = null; delete known.ended_at; }
+          if (known.state === "stale") { known.state = "pending"; known.note = null; delete known.ended_at; }
           continue;
         }
         for (const a of s.asks) if (a.address === t.address && a.state === "pending") { a.state = "stale"; a.note = "Resolved in terminal"; a.ended_at = now; }
@@ -58,7 +62,7 @@ export class Engine {
           answer: null, answered_at: null, error: null, note: null,
         };
         // The visible panel reads the queue locally, outside the classifier.
-        if (action) Object.assign(ask, { kind: "QUESTION", source: "title", wizard: true, enriched: true,
+        if (action) Object.assign(ask, { agent: ask.agent.replace(/^Action Required \| /, ""), kind: "QUESTION", source: "title", wizard: true, enriched: true,
           question: "Codex has a queued question.", options: [], recommended: null });
         // A logged-out agent: the report says it all, there is no dialog to read.
         if (ask.kind === "STOPPED") ask.enriched = true;
@@ -110,7 +114,21 @@ export class Engine {
           : a.stopped ? (st === "error" && (t.turn ?? 0) === (a.turn ?? 0) ? null : "Continued in terminal")
           : a.delivery === "send" ? ((st === "idle" || st === "done") && (t.turn ?? 0) === (a.turn ?? 0) ? null : "Answered in terminal")
           : st !== "blocked" || msgOf(t) !== a.msg ? "Resolved in terminal" : null;
-        if (!gone) { delete a.gone_since; continue; }
+        if (!gone) {
+          if (a.source === "title" && a.question === "Codex has a queued question." &&
+              now - a.detected_at >= 1000 && !a.lastRead) {
+            // The title can arrive before the first transcript frame.
+            a.lastRead = now;
+            previews.push(a);
+          }
+          delete a.gone_since;
+          continue;
+        }
+        // The title can clear one frame before the receipt is painted.
+        if (a.source === "title" && t && (!a.gone_since || now - (a.lastRead ?? 0) >= 1000)) {
+          a.lastRead = now;
+          closing.push(a);
+        }
         a.gone_since ??= now;
         if (now - a.gone_since >= 3000) { a.state = "stale"; a.note = gone; a.ended_at = now; delete a.gone_since; }
       }
@@ -131,16 +149,46 @@ export class Engine {
       s.asks = s.asks.filter((a) => a.state === "pending" || a.state === "sending" || now - (a.ended_at ?? a.answered_at ?? a.detected_at) < KEEP_MS).slice(0, MAX_ASKS);
     });
     if (this.config) this.started = true;
+    for (const a of previews) this.readQueue(a, false, cx);
+    for (const a of closing) this.readQueue(a, true, cx);
     for (const a of healed) logAnswer(a, this.config, a.answered_at, "picked up late");
     for (const t of toCheck) this.checkTurn(t, list.find((x) => x.address === t.address) ?? null, cx);
     for (const ask of stopped) if (this.config?.toast && focused()?.terminal !== ask.address) notify({ title: `${ask.agent} stopped`, body: ask.question, level: "warning", timeout: 5000, action: { name: "glass-rail-tabs.open" } });
     for (const ask of fresh) {
+      if (ask.source === "title") this.readQueue(ask, false, cx);
       if (!ask.enriched) this.enrich(ask.id, cx);
       if (this.config?.toast !== false && !this.notified.has(ask.id) && focused()?.terminal !== ask.address) {
         this.notified.add(ask.id);
         notify({ title: `${ask.agent} is asking`, body: ask.question || "needs your input", level: "warning", timeout: 5000, action: { name: "glass-rail-tabs.open" } });
       }
     }
+  }
+
+  // Read only on queue transitions, even if Asks has never been opened.
+  readQueue(ask, closing, cx) {
+    cx.spawn(async cx => {
+      const result = await hc(["read", ask.address, "--json"]);
+      if (result.code) {
+        console.warn("Asks: could not read Codex queue", ask.address, result.stderr);
+        return;
+      }
+      const receipt = queueTranscript(JSON.parse(result.stdout).text ?? "");
+      if (!receipt || closing !== Boolean(receipt.answer)) return;
+      update(s => {
+        const current = s.asks.find(a => a.id === ask.id && a.detected_at === ask.detected_at);
+        if (current?.state !== "pending" || Boolean(current.gone_since) !== closing) return;
+        if (!closing) {
+          if (!current.queueKey) current.question = receipt.question;
+          return;
+        }
+        const compact = text => text.replace(/\s/g, "");
+        if (compact(current.question) !== compact(receipt.question)) return;
+        Object.assign(current, { state: "delivered", answer: receipt.answer, answered_at: Date.now() });
+        delete current.gone_since;
+        delete current.submitted;
+      });
+      cx.notify();
+    });
   }
 
   // Read the screen for numbering, the question line and context; ask a model only when the

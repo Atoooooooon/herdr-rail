@@ -180,3 +180,25 @@ export function parseClaudeMessage(text) {
   const message = out.join("\n").trim();
   return { message, hasQuestion: /\?(\s|$)/.test(message) };
 }
+
+// Codex prints the question in the transcript even while the input menu is folded.
+// A reply has its own heading and an indented answer separated by a blank line.
+export function queueTranscript(text) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const at = lines.findLastIndex(line => /^(?:\? |↪ Re: )/.test(line));
+  if (at < 0) return null;
+  const reply = lines[at].startsWith("↪ Re: ");
+  let i = at + 1;
+  const readBlock = first => {
+    const block = [first];
+    while (/^  \S/.test(lines[i] ?? "")) block.push(lines[i++].trim());
+    return block.join(" ").trim();
+  };
+  const question = readBlock(lines[at].replace(/^(?:\? |↪ Re: )/, ""));
+  if (!question || lines[i] !== "") return null;
+  if (!reply) return { question };
+  i++;
+  if (!/^  \S/.test(lines[i] ?? "")) return null;
+  const answer = readBlock(lines[i++].trim());
+  return lines[i] === "" ? { question, answer } : null;
+}

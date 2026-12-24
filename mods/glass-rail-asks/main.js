@@ -34,7 +34,7 @@ export default class Asks extends View {
     this.queues = new Map(); this.busy = new Set(); this.sending = new Set();
     cx.timer.every(1000, cx => this.refreshQueues(cx));
     this.all = localStorage.getItem("scope") === "all";
-    this.showAnswered = false;
+    this.showAnswered = true;
     this.other = null; this.otherText = "";
     // Multi-question cards: which question is unfolded, and the answers drafted so far
     // ({ [ask.id]: { [index]: text } }). Sent together with "Send answers".
@@ -67,13 +67,13 @@ export default class Asks extends View {
     });
   }
 
-  refreshQueues(cx) {
+  refreshQueues(cx, initial = false) {
     const panel = find(layout(), "panel");
     if (!panel || panel.hidden || panel.children?.find(n => n.id === "panel-body")?.active !== "asks") return;
     const space = spaces().find(s => s.active)?.id ?? focused()?.space;
     const asks = readState().asks.filter(a => a.source === "title" && a.state === "pending" && (this.all || a.space === space));
     for (const id of this.queues.keys()) if (!asks.some(a => a.id === id)) this.queues.delete(id);
-    for (const a of asks) this.loadQueue(a, cx);
+    for (const a of asks) if (!initial || !this.queues.has(a.id)) this.loadQueue(a, cx);
   }
 
   loadQueue(a, cx, reopen = false) {
@@ -83,13 +83,21 @@ export default class Asks extends View {
       const old = this.queues.get(a.id);
       try {
         let q = await queueScreen(hc, a);
-        if (q?.hidden && (reopen || !old || old.sent)) {
+        if (q?.hidden && (reopen || (!old?.hidden && !old?.key && !old?.sent && !a.queueKey && !a.submitted))) {
           await press(hc, a, "shift+left");
-          // The next refresh reads the newly drawn queue.
+          // hc confirms the key before Codex paints its menu. Only re-read, never repeat the key.
+          for (let i = 0; i < 4; i++) {
+            await new Promise(resolve => cx.timer.after(75, resolve));
+            const next = await queueScreen(hc, a);
+            if (next?.key) { q = next; break; }
+          }
         }
-        if (q?.key && old?.sent === q.key) q = { error: "Submission unconfirmed. Check the terminal.", sent: q.key };
+        if (q?.key && (old?.sent === q.key || (a.submitted && a.queueKey === q.key))) q = { error: "Submission unconfirmed. Check the terminal.", sent: q.key };
         if (this.sending.has(a.id) || this.queues.get(a.id) !== old) return;
         if (this.other === a.id && old?.key !== q?.key) this.other = null;
+        if (q?.key && q.key !== a.queueKey) {
+          this.set(a.id, { question: q.question, queueKey: q.key, submitted: null });
+        }
         if (q?.key && !q.options.length) {
           // Keep one editor per question across refreshes, without stealing terminal focus.
           if (old?.key === q.key) q.editor = old.editor;
@@ -119,6 +127,10 @@ export default class Asks extends View {
     cx.spawn(async cx => {
       try {
         await reply(hc, a, choice, ms => new Promise(resolve => cx.timer.after(ms, resolve)));
+        update(s => {
+          const current = s.asks.find(item => item.id === a.id && item.queueKey === a.key);
+          if (current?.state === "pending") current.submitted = choice.label ?? choice.text;
+        });
         this.queues.set(a.id, { sent: a.key, error: "Waiting for Codex…" });
         if (this.other === a.id) {
           this.other = null; this.input.set_value(""); this.otherText = "";
@@ -280,7 +292,10 @@ export default class Asks extends View {
 
   open(ask) {
     // A closed agent has no pane to focus: say so on the card instead of a failed-command toast.
-    if (!liveTerminal(ask.address)) return this.set(ask.id, { state: "stale", note: "Agent closed", ended_at: Date.now() });
+    if (!liveTerminal(ask.address)) {
+      if (ask.state === "delivered") return;
+      return this.set(ask.id, { state: "stale", note: "Agent closed", ended_at: Date.now() });
+    }
     if (ask.pane) run("pane.focus", { pane: ask.pane });
     else run("agent.focus", { terminal: ask.address });
   }
@@ -288,7 +303,9 @@ export default class Asks extends View {
   card(ask, t, now) {
     if (ask.source === "title") {
       const q = this.queues.get(ask.id);
-      ask = { ...ask, ...q, wizard: !q?.key, question: q?.question ?? q?.error ?? "Reading Codex question…" };
+      const preview = ask.question === "Codex has a queued question." ? null : ask.question;
+      ask = { ...ask, ...q, wizard: !q?.key, error: q?.error,
+        question: q?.question ?? preview ?? q?.error ?? "Reading Codex question…" };
     }
     const sending = this.sending.has(ask.id) || ask.state === "sending", failed = ask.state === "failed";
     const questions = questionsOf(ask), drafts = this.drafts[ask.id] ?? {}, drafted = Object.keys(drafts).length;
@@ -347,6 +364,7 @@ export default class Asks extends View {
                   .on_click((_e, cx) => { this.otherQ = { id: ask.id, i }; this.other = null; this.input.set_value(""); this.otherText = ""; this.input.focus(); cx.notify(); })
                   .child(q.options.length ? "Other answer…" : "Type an answer…"))));
       }))))
+      .when(ask.source === "title" && ask.error && ask.error !== ask.question, el => el.child(div().text_size(11.5).text_color(t.dim).child(ask.error)))
       .when(ask.kind === "UNCLEAR" && ask.enriched, (el) => el.child(div().text_size(11.5).text_color(t.dim).child("Asks could not read this dialog. Open the terminal to answer it.")))
       .when(editor && !sending, (el) => el.child(Input.new(editor).w_full().h(32).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(failed, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(ask.error ?? "Failed")))
@@ -369,21 +387,27 @@ export default class Asks extends View {
 
   receipt(ask, t, now) {
     const delivered = ask.state === "delivered";
-    return h_flex().id(`rc-${ask.id}`).w_full().min_h(26).px(8).py(4).gap(7).items_start().rounded(7).text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
+    const summary = delivered ? "→ " + ask.answer
+      : ask.submitted ? "Submitted (unconfirmed) · " + one(ask.submitted) : ask.note ?? ask.state;
+    return h_flex().id(`rc-${ask.id}`).flex_none().w_full().min_h(26).px(8).py(4).gap(7).items_start().rounded(7).text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover))
       .cursor_pointer().on_click(() => this.open(ask))
       .child(svg(delivered ? "mods/glass-rail-asks/check.svg" : "mods/glass-rail-asks/x.svg").size(11).mt(4).flex_none().text_color(delivered ? t.done : t.dim))
-      .child(div().flex_none().max_w(90).truncate().text_color(t.foreground).tooltip(ask.agent).child(ask.agent))
-      .child(div().flex_1().min_w(0).child(delivered ? `→ ${one(ask.answer)}` : ask.note ?? ask.state))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(div().truncate().text_color(t.dim).child(ask.agent.replace(/^Action Required \| /, "")))
+        .when(Boolean(ask.question), el => el.child(div().w_full().text_color(t.foreground).child(ask.question)))
+        .child(div().w_full().child(summary)))
       .child(div().flex_none().text_color(t.dim).child(age(now - (ask.answered_at ?? ask.ended_at ?? ask.detected_at))));
   }
 
   render(cx) {
+    this.refreshQueues(cx, true);
     const t = theme(), now = Date.now();
     const space = spaces().find((s) => s.active), spaceId = space?.id ?? focused()?.space;
     const all = readState().asks.filter((a) => a.notice || this.all || a.space === spaceId);
     const pending = all.filter((a) => a.state === "pending" || a.state === "sending" || a.state === "failed");
     const done = all.filter((a) => !pending.includes(a) && a.state !== "dismissed");
-    const today = done.filter((a) => a.state === "delivered" && now - a.answered_at < 86400000).length;
+    const midnight = new Date(now).setHours(0, 0, 0, 0);
+    const today = done.filter((a) => a.state === "delivered" && a.answered_at >= midnight).length;
     const toggle = (id, label, on, fn) => div().id(id).h(20).px(7).flex_none().flex().items_center().rounded(5).text_size(11).cursor_pointer()
       .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { fn(); cx.notify(); }).child(label);
     return v_flex().id("asks").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
@@ -395,10 +419,10 @@ export default class Asks extends View {
       .child(v_flex().id("asks-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(8).gap(8)
         .children(pending.map((a) => this.card(a, t, now)))
         .when(pending.length === 0, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child(`No asks waiting in ${this.all ? "any space" : space?.name ?? "this space"}. Agents show up here when they stop to ask you something.`)))
-        .when(done.length > 0, (el) => el.child(v_flex().w_full().gap(2).pt(6)
+        .when(done.length > 0, (el) => el.child(v_flex().flex_none().w_full().gap(2).pt(6)
           .child(h_flex().id("asks-done").h(24).px(8).gap(6).items_center().text_size(11).font_medium().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.showAnswered = !this.showAnswered; cx.notify(); })
-            .child(div().child("Answered")).child(div().child(String(done.length))).child(div().flex_1())
+            .child(div().child("History")).child(div().child(String(done.length))).child(div().flex_1())
             // Clear: forget every finished card in this list (the scope shown), waiting ones stay.
             .child(div().id("asks-clear").px(6).h(18).flex().items_center().rounded(4).text_size(10.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => { cx.stop_propagation(); const ids = new Set(done.map((a) => a.id)); update((s) => { s.asks = s.asks.filter((a) => !ids.has(a.id)); }); cx.notify(); })
