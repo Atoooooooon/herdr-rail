@@ -1,0 +1,6 @@
+{
+  "place":"none",
+  "title":"Schedule",
+  "overlay":{"kind":"dialog","width":580},
+  "palette":[{"title":"Schedule · 定时任务","command":"mod.open","args":{"name":"glass-rail-schedule"},"words":"cron 日报 周报"}]
+}

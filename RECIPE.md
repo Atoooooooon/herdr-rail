@@ -26,7 +26,7 @@ Cmd-Shift-A toggles Asks and Cmd-Shift-G toggles Review. Remember the open page 
 
 ## Built from
 
-Use the repository root as one Herdr layout folder. Copy `layouts/herdr-glass-rail.json`, its sibling SVG, `themes/herdr-glass-rail.json` and the ten directories under `mods/`. Merge the two scoped sections in `keys.json`. The root preview for the gallery is `preview.png`. The SVG is the in-app picker icon.
+Use the repository root as one Herdr layout folder. Copy `layouts/herdr-glass-rail.json`, its sibling SVG, `themes/herdr-glass-rail.json` and all directories under `mods/`. Merge the two scoped sections in `keys.json`. The root preview for the gallery is `preview.png`. The SVG is the in-app picker icon.
 
 | Region | Blocks and responsibilities |
 | --- | --- |
@@ -40,7 +40,7 @@ Git and hc supply workspace metadata. The Asks engine and panel share question s
 
 ## Watch out
 
-- The sidebar ranges from 44 to 480 px. Enter compact mode below 160 px and restore the previous expanded width or 268 px. Reserve 84 px for the collapsed brand on windowed macOS and 46 px otherwise. The dock ranges from 280 to 900 px.
+- The sidebar ranges from 44 to 480 px. Enter compact mode below 160 px and restore the previous expanded width or 268 px. Reserve 114 px for the collapsed brand on windowed macOS and 76 px otherwise. Open glass-rail-schedule from the brand clock. The dock ranges from 280 to 900 px.
 - A working Codex process can have a queued question. Check its terminal, title, turn, question and options again before delivery. After each arrow key, verify the highlight. Leave drafts and unfamiliar menus for Open terminal. Other terminal input can interfere.
 - Install the separate jin.review CLI for local diffs. The font falls back if unavailable. Keep existing personal shortcuts and backgrounds. Never copy session files into a public layout.
 

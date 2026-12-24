@@ -22,6 +22,9 @@ test("restore into a fresh home, repeat, then protect local edits", t => {
     n.children?.forEach(inspect);
   };
   inspect(layout);
+  const schedule = "mods/glass-rail-schedule";
+  assert.equal(read(schedule + "/mod.json").palette[0].args.name, "glass-rail-schedule");
+  assert.ok(fs.existsSync(join(home, schedule, "scheduler.py")));
   assert.equal(read("keys.json").global["cmd-q"],"app.quit");
   assert.equal(read("keys.json")["layout:herdr-glass-rail"]["cmd-shift-g"],"glass-rail-tabs.review");
   assert.equal(install().status,0);

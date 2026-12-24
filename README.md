@@ -12,7 +12,7 @@ Copy this prompt into an agent running in Herdr.
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from https://github.com/Atoooooooon/herdr-rail/tree/main
-Use RECIPE.md and include the matching theme, layout SVG, all ten mods and scoped shortcuts. Preserve existing layouts and key bindings. Check the Review CLI dependency before activation.
+Use RECIPE.md and include the matching theme, layout SVG, all bundled mods and scoped shortcuts. Preserve existing layouts and key bindings. Check the Review CLI dependency before activation.
 ```
 
 [Layout recipe](RECIPE.md) · [Herdr Community](https://herdr.dev/layouts/) · [Credits](NOTICE)
@@ -31,6 +31,12 @@ node scripts/install.mjs --activate
 仅安装文件、暂不切换窗口，可运行 `node scripts/install.mjs`。之后在 Herdr 选择 **herdr-glass-rail**。Review 需要 Herdr 进程能从 PATH 找到 Node 和 jin.review，在本地 Git 仓库中使用。Files 和基础终端组件由 Herdr 提供。
 
 布局指定 **MesloLGM Nerd Font Mono**、14 px、行高 1.12。需要相同字形时安装 [Meslo Nerd Font](https://www.nerdfonts.com/font-downloads)，缺少字体时由系统回退。字体、显示缩放和窗口尺寸会影响实际显示。
+
+## Schedule 定时任务
+
+点击顶部时钟，新建任务并手动启用。需要 macOS、Python 3.11+ 和已登录的 Codex CLI，确保 Herdr 能通过 PATH 找到 python3 和 codex。保持本布局开启，每 30 秒按北京时间检查一次，最多补跑一小时内最近一次任务。迁移时请暂停其他客户端的同名任务。
+
+每次运行使用独立的 codex exec 会话，允许联网和写入工作目录。请只使用可信指令，按需选择工作目录。指令和日志保存在 Herdr 配置目录的 data/schedule 下，可能包含工具输出和敏感内容。删除任务会保留历史日志。
 
 ## 常用操作
 
