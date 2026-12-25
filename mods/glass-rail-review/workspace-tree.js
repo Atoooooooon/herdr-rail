@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { branchLabel, selectedWorktrees } from "./worktrees.js";
 import { treeRow, treeRows, pathEntries, sortEntries } from "./file-tree.js";
 import { tip } from "./tip.js";
 import { ghostButton } from "./button.js";
@@ -11,7 +12,7 @@ const MOD = "mods/glass-rail-review";
 // replaces the active repository's worktree, never the other repositories.
 function workspaceChanges(tree, root, review, worktree) {
   const changes = [];
-  for (const repo of tree.repos) {
+  for (const repo of selectedWorktrees(tree).repos) {
     const files = repo.root === root && review && !worktree ? review.files : repo.files;
     if (files.length || repo.error) changes.push({ repo, files });
   }
@@ -22,7 +23,7 @@ export function workspaceRows(tree, root, review, worktree) {
   const rows = [];
   for (const { repo, files } of workspaceChanges(tree, root, review, worktree)) {
     const open = !tree.closed.has(repo.root) && files.length > 0;
-    rows.push({ repo, path: repo.root, name: repo.label, depth: 0, dir: true, open, count: files.length });
+    rows.push({ repo, path: repo.root, name: repo.root.split("/").at(-1), depth: 0, dir: true, open, count: files.length });
     if (!open) continue;
     const key = path => repo.root + "/" + path;
     const kids = tree.folders ? pathEntries(files.map(({ path }) => ({ path }))) : null;
@@ -59,21 +60,21 @@ export function workspaceHead(view, t) {
     .child(div().font_medium().child("Changes"))
     .child(div().text_color(t.dim).text_size(11).child(String(count)))
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).text_size(11)
-      .child(tree.busy ? "Refreshing…" : changes.find(r => r.repo.root === view.root)?.repo.label ?? ""))
+      .child(view.scan ? "Refreshing…" : changes.find(r => r.repo.root === view.root)?.repo.label ?? ""))
     .when(canGroup, el => el.child(tool("workspace-folders", tree.folders ? "Show flat list" : "Group by folder", {
       icon: `${MOD}/icons/folder-open.svg`, on: tree.folders,
       act: cx => { tree.folders = !tree.folders; tree.rows = null; cx.notify(); } })))
     .child(tool("refresh-repos", "Refresh changes and diff", { icon: `${MOD}/icons/refresh-cw.svg`,
-      disabled: tree.busy, act: cx => view.refresh(cx) }));
+      disabled: Boolean(view.scan), act: cx => view.refresh(cx) }));
 }
 
 export function repoRow(t, row, id, active, focused) {
   const { repo, count } = row;
-  const trailing = h_flex().items_center().gap(5).text_color(t.dim).text_size(11)
-    .when(!repo.error, el => el.child(svg("mods/glass-rail-chrome/git-branch.svg").size(13)))
-    .child(div().max_w(100).truncate().child(repo.error || repo.branch))
-    .child(div().min_w(22).text_center().rounded(8).px(5).py(1)
+  const trailing = h_flex().max_w_1_2().items_center().gap(5).text_color(t.dim).text_size(11)
+    .when(!repo.error, el => el.child(svg("mods/glass-rail-chrome/git-branch.svg").size(13).flex_none()))
+    .child(div().min_w(0).truncate().child(repo.error || branchLabel(repo.branch)))
+    .child(div().flex_none().min_w(22).text_center().rounded(8).px(5).py(1)
       .when(count > 0, el => el.bg(alpha(t.foreground, "16")).text_color(t.foreground)).child(count ? String(count) : ""));
   const leading = count ? svg(`${MOD}/icons/chevron-${row.open ? "down" : "right"}.svg`).size(14).text_color(t.dim) : div().size(14);
-  return treeRow(t, MOD, row, id, { leading, trailing, focused, dim: !count }).when(active, el => el.font_medium());
+  return treeRow(t, MOD, row, id, { leading, trailing, focused, dim: !count }).tooltip(repo.label + " · " + (repo.error || repo.branch)).when(active, el => el.font_medium());
 }

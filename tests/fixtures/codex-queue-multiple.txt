@@ -1,0 +1,26 @@
+? 你最想先看哪种天气信息？这里有不同城市的气温、降雨概率、风向和日
+  出时间。
+
+  • 气温和湿度
+  • 降雨概率和风向
+  • 日出时间
+
+? 你希望查看几天的预报？
+
+  • 三天
+  • 七天
+
+• Working (37s • esc to interrupt)
+
+• Queued follow-up inputs
+
+  1 of 2
+  你最想先看哪种天气信息？这里有不同城市的气温、降雨概率、风向和日
+  出时间。
+
+  › 1. 气温和湿度
+    2. 降雨概率和风向
+    3. 日出时间
+    4. Other
+
+  enter submit   ⌃] skip   ⇧→ main prompt   ⇧← next question

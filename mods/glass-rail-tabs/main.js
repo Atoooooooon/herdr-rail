@@ -7,7 +7,7 @@ import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, focused } from "herdr";
 
 import { Engine } from "./engine.js";
-import { readState, loadConfig } from "./state.js";
+import { askInbox, loadConfig } from "./state.js";
 
 // glass: true when this mod's block has blocks after it in its row, such as a mod's own
 // panel button; then they carry the bar's right edge and this one ends with the 3px gap.
@@ -220,12 +220,9 @@ export default class Tabs extends View {
         .on_click(() => this.togglePanel(id)).child(svg(icon).size(14)).child(label)
         .when(Boolean(badge), el => el.child(badge));
     };
-    // Pending asks: a count for the shown space, and a dim one when other spaces have some too.
-    const pending = readState().asks.filter(a => a.state === "pending" && !a.notice);
-    const here = pending.filter(a => a.space === (space?.id ?? focused()?.space)).length, elsewhere = pending.length - here;
-    const badge = pending.length ? h_flex().gap(3).items_center()
-      .when(here > 0, el => el.child(div().h(16).min_w(16).px(5).rounded(8).flex().items_center().justify_center().text_size(10.5).font_semibold().bg(t.blocked).text_color(t.surface).child(String(here))))
-      .when(elsewhere > 0, el => el.child(div().text_size(10.5).text_color(t.dim).child(here ? `+${elsewhere}` : `${elsewhere} elsewhere`))) : null;
+    const count = askInbox(space?.id ?? focused()?.space).waiting.length;
+    const badge = count ? div().h(16).min_w(16).px(5).rounded(8).flex().items_center().justify_center()
+      .text_size(10.5).font_semibold().bg(t.blocked).text_color(t.surface).child(String(count)) : null;
     return h_flex().size_full().min_w(0).pr(followed(root) ? 3 : 8).pl(lightsPadding).gap(3).items_center().bg(t.chrome)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))

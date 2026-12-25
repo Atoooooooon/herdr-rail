@@ -1,11 +1,11 @@
-// The Asks panel: every decision an agent in the shown space is waiting on, as a card you
+// The Asks panel: every decision an agent in any space is waiting on, as a card you
 // answer from here. Detection lives in mods/glass-rail-tabs (always shown); this mod shows the
 // shared state and delivers answers with hc.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { queueScreen, press, reply } from "./queue.js";
+import { QueueController } from "./queue-controller.js";
 import { layout, spaces, focused, run, theme, hc, exec, nextCommand, appHome } from "herdr";
-import { readState, update, stillAsking, stillIdle, liveTerminal, wizardOn, declinedOn, logAnswer, age, loadConfig } from "./state.js";
+import { askInbox, readState, update, stillAsking, stillIdle, liveTerminal, wizardOn, declinedOn, logAnswer, age, loadConfig } from "./state.js";
 
 // How long the panel waits for the agent to react to an answer. hc holds a paste or key
 // press until nobody has typed in that terminal for ~3 s, and a turn takes a moment to start.
@@ -30,10 +30,12 @@ function iconOf(p, size, color) {
 }
 
 export default class Asks extends View {
+  queues = new QueueController((ask, page) => this.updateEditor(ask, page));
+  editors = new Map();
+
   init(_props, cx) {
-    this.queues = new Map(); this.busy = new Set(); this.sending = new Set();
     cx.timer.every(1000, cx => this.refreshQueues(cx));
-    this.all = localStorage.getItem("scope") === "all";
+    this.allHistory = localStorage.getItem("scope") === "all";
     this.showAnswered = true;
     this.other = null; this.otherText = "";
     // Multi-question cards: which question is unfolded, and the answers drafted so far
@@ -45,7 +47,7 @@ export default class Asks extends View {
       const text = this.otherText.trim();
       if (this.otherQ) { if (text) this.draft(this.otherQ.id, this.otherQ.i, text); this.otherQ = null; this.input.set_value(""); this.otherText = ""; cx.notify(); return; }
       const ask = readState().asks.find((a) => a.id === this.other); if (!ask || !text || (ask.source === "title" && ask.state !== "pending")) return;
-      if (ask.source === "title") this.submitQueue({ ...ask, ...this.queues.get(ask.id) }, { text }, cx);
+      if (ask.source === "title") this.submitQueue({ ...ask, key: this.otherKey }, { text }, cx);
       else this.sendText(ask, text, cx);
     });
     this.config = null;
@@ -59,7 +61,7 @@ export default class Asks extends View {
         const c = await nextCommand();
         if (c === "accept") {
           const spaceId = spaces().find((s) => s.active)?.id ?? focused()?.space;
-          const ask = readState().asks.find((a) => a.state === "pending" && (this.all || a.space === spaceId) && a.options.length && a.kind !== "UNCLEAR");
+          const ask = askInbox(spaceId).waiting.find((a) => a.space === spaceId && a.options.length && a.kind !== "UNCLEAR");
           if (ask) this.answer(ask, ask.options[ask.recommended ?? 0], cx);
         }
         cx.notify();
@@ -67,79 +69,35 @@ export default class Asks extends View {
     });
   }
 
-  refreshQueues(cx, initial = false) {
+  refreshQueues(cx, waiting) {
     const panel = find(layout(), "panel");
-    if (!panel || panel.hidden || panel.children?.find(n => n.id === "panel-body")?.active !== "asks") return;
-    const space = spaces().find(s => s.active)?.id ?? focused()?.space;
-    const asks = readState().asks.filter(a => a.source === "title" && a.state === "pending" && (this.all || a.space === space));
-    for (const id of this.queues.keys()) if (!asks.some(a => a.id === id)) this.queues.delete(id);
-    for (const a of asks) if (!initial || !this.queues.has(a.id)) this.loadQueue(a, cx);
+    if (!panel || panel.hidden || panel.children?.find(n => n.id === "panel-body")?.active !== "asks") {
+      this.queues.hide();
+      return;
+    }
+    const pending = waiting ?? askInbox(spaces().find(s => s.active)?.id ?? focused()?.space).waiting;
+    this.queues.sync(pending.filter(a => a.source === "title"), cx, waiting !== undefined);
+    for (const id of this.editors.keys()) if (!this.queues.has(id)) this.editors.delete(id);
   }
 
-  loadQueue(a, cx, reopen = false) {
-    if (this.busy.has(a.id) || this.sending.has(a.id)) return;
-    this.busy.add(a.id);
-    cx.spawn(async cx => {
-      const old = this.queues.get(a.id);
-      try {
-        let q = await queueScreen(hc, a);
-        if (q?.hidden && (reopen || (!old?.hidden && !old?.key && !old?.sent && !a.queueKey && !a.submitted))) {
-          await press(hc, a, "shift+left");
-          // hc confirms the key before Codex paints its menu. Only re-read, never repeat the key.
-          for (let i = 0; i < 4; i++) {
-            await new Promise(resolve => cx.timer.after(75, resolve));
-            const next = await queueScreen(hc, a);
-            if (next?.key) { q = next; break; }
-          }
-        }
-        if (q?.key && (old?.sent === q.key || (a.submitted && a.queueKey === q.key))) q = { error: "Submission unconfirmed. Check the terminal.", sent: q.key };
-        if (this.sending.has(a.id) || this.queues.get(a.id) !== old) return;
-        if (this.other === a.id && old?.key !== q?.key) this.other = null;
-        if (q?.key && q.key !== a.queueKey) {
-          this.set(a.id, { question: q.question, queueKey: q.key, submitted: null });
-        }
-        if (q?.key && !q.options.length) {
-          // Keep one editor per question across refreshes, without stealing terminal focus.
-          if (old?.key === q.key) q.editor = old.editor;
-          else {
-            const editor = InputState.new({ placeholder: "Type your answer, Enter to send" });
-            const key = q.key;
-            editor.on("submit", (_e, cx) => {
-              const text = editor.value().trim();
-              if (text) this.submitQueue({ ...a, key }, { text }, cx);
-            });
-            q.editor = editor;
-          }
-        }
-        this.queues.set(a.id, q ?? { error: "Waiting for a readable Codex question…" });
-      } catch (e) {
-        this.queues.set(a.id, { error: String(e) });
-      } finally {
-        this.busy.delete(a.id);
-        cx.notify();
-      }
+  updateEditor(ask, page) {
+    if (this.other === ask.id && page.key !== this.otherKey) this.other = null;
+    if (page.options.length) { this.editors.delete(ask.id); return; }
+    const key = page.key;
+    const previous = this.editors.get(ask.id);
+    if (previous?.key === key) return;
+    const editor = InputState.new({ placeholder: "Type your answer, Enter to send" });
+    editor.on("submit", (_e, cx) => {
+      const text = editor.value().trim();
+      if (text) this.submitQueue({ ...ask, key }, { text }, cx);
     });
+    this.editors.set(ask.id, { key, editor });
   }
 
-  submitQueue(a, choice, cx) {
-    if (!a.key || this.queues.get(a.id)?.key !== a.key || this.sending.has(a.id)) return;
-    this.sending.add(a.id);
-    cx.spawn(async cx => {
-      try {
-        await reply(hc, a, choice, ms => new Promise(resolve => cx.timer.after(ms, resolve)));
-        update(s => {
-          const current = s.asks.find(item => item.id === a.id && item.queueKey === a.key);
-          if (current?.state === "pending") current.submitted = choice.label ?? choice.text;
-        });
-        this.queues.set(a.id, { sent: a.key, error: "Waiting for Codex…" });
-        if (this.other === a.id) {
-          this.other = null; this.input.set_value(""); this.otherText = "";
-        }
-      } catch (e) {
-        this.queues.set(a.id, { error: String(e) });
-      } finally {
-        this.sending.delete(a.id);
-        cx.notify();
+  submitQueue(ask, choice, cx) {
+    this.queues.submit(ask, choice, cx, () => {
+      if (this.other === ask.id) {
+        this.other = null; this.input.set_value(""); this.otherText = "";
       }
     });
   }
@@ -300,18 +258,18 @@ export default class Asks extends View {
     else run("agent.focus", { terminal: ask.address });
   }
 
-  card(ask, t, now) {
+  card(ask, t, now, spaceId) {
     if (ask.source === "title") {
-      const q = this.queues.get(ask.id);
-      const preview = ask.question === "Codex has a queued question." ? null : ask.question;
-      ask = { ...ask, ...q, wizard: !q?.key, error: q?.error,
-        question: q?.question ?? preview ?? q?.error ?? "Reading Codex question…" };
+      ask = this.queues.card(ask);
+      const field = this.editors.get(ask.id);
+      if (ask.key && field?.key === ask.key) ask.editor = field.editor;
     }
-    const sending = this.sending.has(ask.id) || ask.state === "sending", failed = ask.state === "failed";
+    const kind = ask.index && ask.total > 1 ? `QUESTION ${ask.index}/${ask.total}` : ask.kind;
+    const sending = ask.sending || ask.state === "sending", failed = ask.state === "failed";
     const questions = questionsOf(ask), drafts = this.drafts[ask.id] ?? {}, drafted = Object.keys(drafts).length;
     const color = t[KIND[ask.kind] ?? "dim"];
     const wide = this.openCtx.has(ask.id);
-    const editor = ask.editor ?? (this.other === ask.id ? this.input : null);
+    const editor = ask.editor ?? (this.other === ask.id && !ask.wizard ? this.input : null);
     const chip = (text, c) => div().px(5).h(16).flex_none().flex().items_center().rounded(4).text_size(10).font_semibold().bg(t.raised).text_color(c).child(text);
     const action = (id, icon, label, fn, primary) => h_flex().id(id).h(26).px(8).gap(5).items_center().rounded(7).flex_none().text_size(11.5).cursor_pointer()
       .border_1().border_color(primary ? t.input : t.border).bg(primary ? t.raised : t.surface).text_color(primary ? t.foreground : t.muted)
@@ -328,14 +286,14 @@ export default class Asks extends View {
         .child(div().flex_none().mt(2).child(iconOf(ask.program, 16, t.muted)))
         .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(6).items_start()
           .child(div().min_w(0).font_semibold().text_size(12.5).child(ask.agent))
-          .when(this.all && Boolean(ask.space_name), (el) => el.child(div().min_w(0).mt(1).text_size(11).text_color(t.dim).child(`· ${ask.space_name}`))))
+          .when(!ask.notice && ask.space !== spaceId, (el) => el.child(div().min_w(0).mt(1).text_size(11).text_color(t.dim).child(`· ${ask.space_name || "Other space"} · ${ask.address}`))))
         .when(sending, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .child(div().flex_none().mt(1).text_size(11).text_color(t.dim).child(age(now - ask.detected_at))))
       // The context starts as one cut line beside the kind chip; a click on the row opens it in full, another closes it.
       // Open, it runs on from the chip and its next lines start at the card's edge: a word a child, in a wrapping row.
       .child(h_flex().id(`ctx-${ask.id}`).w_full().items_center()
-        .when(!wide, (el) => el.gap(8).child(chip(ask.kind, color)))
-        .when(wide, (el) => el.flex_wrap().gap_x(3).child(chip(ask.kind, color)).child(div().w(2).flex_none())
+        .when(!wide, (el) => el.gap(8).child(chip(kind, color)))
+        .when(wide, (el) => el.flex_wrap().gap_x(3).child(chip(kind, color)).child(div().w(2).flex_none())
           .children(one(ask.context).split(" ").map((w) => div().min_w(0).truncate().text_size(11).text_color(t.dim).child(w))))
         .when(Boolean(ask.context), (el) => el.cursor_pointer()
           .on_click((_e, cx) => { if (wide) this.openCtx.delete(ask.id); else this.openCtx.add(ask.id); cx.notify(); }))
@@ -369,11 +327,12 @@ export default class Asks extends View {
       .when(editor && !sending, (el) => el.child(Input.new(editor).w_full().h(32).px(10).rounded(8).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(failed, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(ask.error ?? "Failed")))
       .child(h_flex().gap(6).items_center().flex_wrap()
-        .when(ask.source === "title" && ask.hidden, el => el.child(action("show-"+ask.id, "mods/glass-rail-asks/asks.svg", "Show options", cx => this.loadQueue(ask, cx, true), true)))
+        .when(ask.source === "title" && ask.hidden, el => el.child(action("show-"+ask.id, "mods/glass-rail-asks/asks.svg", "Show options", cx => this.queues.load(ask, cx, true), true)))
         .when(failed, (el) => el.child(action(`retry-${ask.id}`, "mods/glass-rail-asks/send.svg", "Retry", (cx) => this.retry(ask, cx), true)))
         .when(!sending && drafted > 0, (el) => el.child(action(`send-${ask.id}`, "mods/glass-rail-asks/send.svg", `Send answers (${drafted}/${questions.length})`, (cx) => this.sendDrafts(ask, cx), true)))
         .when(!sending && !ask.editor && !ask.wizard && ask.kind !== "UNCLEAR" && ask.kind !== "APPROVAL", (el) => el.child(action(`other-${ask.id}`, "mods/glass-rail-asks/send.svg", this.other === ask.id ? "Cancel" : ask.options.length ? "Other answer" : "Answer", (cx) => {
           this.other = this.other === ask.id ? null : ask.id;
+          this.otherKey = ask.key;
           if (this.other) {
             if (ask.source === "title") { this.input.set_value(""); this.otherText = ""; }
             this.input.focus();
@@ -400,29 +359,30 @@ export default class Asks extends View {
   }
 
   render(cx) {
-    this.refreshQueues(cx, true);
     const t = theme(), now = Date.now();
-    const space = spaces().find((s) => s.active), spaceId = space?.id ?? focused()?.space;
-    const all = readState().asks.filter((a) => a.notice || this.all || a.space === spaceId);
-    const pending = all.filter((a) => a.state === "pending" || a.state === "sending" || a.state === "failed");
-    const done = all.filter((a) => !pending.includes(a) && a.state !== "dismissed");
+    const spaceId = spaces().find(s => s.active)?.id ?? focused()?.space;
+    const { cards, waiting, done, history } = askInbox(spaceId, this.allHistory);
     const midnight = new Date(now).setHours(0, 0, 0, 0);
-    const today = done.filter((a) => a.state === "delivered" && a.answered_at >= midnight).length;
+    this.refreshQueues(cx, waiting);
+    const today = history.filter(a => a.state === "delivered" && a.answered_at >= midnight).length;
     const toggle = (id, label, on, fn) => div().id(id).h(20).px(7).flex_none().flex().items_center().rounded(5).text_size(11).cursor_pointer()
-      .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { fn(); cx.notify(); }).child(label);
+      .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); fn(); cx.notify(); }).child(label);
     return v_flex().id("asks").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child(this.config?.label ?? "Asks"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.all ? "All spaces" : space?.name ?? ""))
-        .child(toggle("asks-all", "All", this.all, () => { this.all = !this.all; localStorage.setItem("scope", this.all ? "all" : "space"); })))
-      .child(div().px(14).py(7).flex_none().text_size(11.5).text_color(t.dim).child(`${pending.length} waiting · ${today} answered today`))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child("All spaces")))
+      .child(div().px(14).py(7).flex_none().text_size(11.5).text_color(t.dim).child(`${waiting.length} waiting · ${today} answered today`))
       .child(v_flex().id("asks-list").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(8).gap(8)
-        .children(pending.map((a) => this.card(a, t, now)))
-        .when(pending.length === 0, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child(`No asks waiting in ${this.all ? "any space" : space?.name ?? "this space"}. Agents show up here when they stop to ask you something.`)))
-        .when(done.length > 0, (el) => el.child(v_flex().flex_none().w_full().gap(2).pt(6)
+        .children(cards.map((a) => this.card(a, t, now, spaceId)))
+        .when(cards.length === 0, el => el.child(div().p(10).text_size(12).text_color(t.dim).child("No asks waiting in any space.")))
+        .when(history.length > 0, el => el.child(v_flex().flex_none().w_full().gap(2).pt(6)
           .child(h_flex().id("asks-done").h(24).px(8).gap(6).items_center().text_size(11).font_medium().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.showAnswered = !this.showAnswered; cx.notify(); })
             .child(div().child("History")).child(div().child(String(done.length))).child(div().flex_1())
+            .child(toggle("asks-all", "All history", this.allHistory, () => {
+              this.allHistory = !this.allHistory;
+              localStorage.setItem("scope", this.allHistory ? "all" : "space");
+            }))
             // Clear: forget every finished card in this list (the scope shown), waiting ones stay.
             .child(div().id("asks-clear").px(6).h(18).flex().items_center().rounded(4).text_size(10.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => { cx.stop_propagation(); const ids = new Set(done.map((a) => a.id)); update((s) => { s.asks = s.asks.filter((a) => !ids.has(a.id)); }); cx.notify(); })

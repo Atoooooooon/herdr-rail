@@ -54,6 +54,19 @@ export function readState() {
   return s && s.schema === SCHEMA && Array.isArray(s.asks) ? s : { schema: SCHEMA, asks: [] };
 }
 
+// One inbox for the badge, live queue reads and cards. Only history is scoped.
+export function askInbox(space, allHistory = false) {
+  const local = [], remote = [], history = [];
+  for (const ask of readState().asks) {
+    if (ask.state === "pending" || ask.state === "sending" || ask.state === "failed") {
+      (ask.notice || ask.space === space ? local : remote).push(ask);
+    } else if (ask.state !== "dismissed") history.push(ask);
+  }
+  const cards = [...local, ...remote];
+  const waiting = cards.filter(a => a.state === "pending" && !a.notice);
+  return { cards, waiting, history, done: allHistory ? history : history.filter(a => a.space === space) };
+}
+
 // Read, change, write. Writes only when something changed so mods don't re-render for nothing.
 export function update(fn) {
   const before = JSON.stringify(readState());
@@ -127,4 +140,88 @@ export function age(ms) {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+
+// A turn can contain multiple queues. Every async result belongs to the
+// request that started it, including the grace period for a closing receipt.
+export const QUEUE_PLACEHOLDER = "Codex has a queued question.";
+
+function pendingQueue(ask, state) {
+  return state.asks.find(a => a.id === ask.id && a.detected_at === ask.detected_at &&
+    a.source === "title" && a.state === "pending");
+}
+
+export function activeQueue(ask) {
+  const current = pendingQueue(ask, readState());
+  return current?.gone_since ? null : current;
+}
+
+// All panel copies share the same terminal. Claim before any asynchronous
+// input, and let a new copy recover if the owner exited mid-operation.
+export function queueAction(a) {
+  const op = a?.queueAction;
+  return op && Date.now() - op.at < 60000 ? op : null;
+}
+
+export function claimQueue(ask, kind, manual = false) {
+  return update(state => {
+    const a = pendingQueue(ask, state);
+    if (!a || a.gone_since || a.queueKey !== ask.queueKey) return;
+    const op = queueAction(a);
+    if (op && !(manual && op.kind === "folded")) return;
+    if (kind === "send" && a.submitted) return;
+    const token = Date.now() + "-" + Math.random();
+    a.queueAction = { kind, token, at: Date.now() };
+    return token;
+  });
+}
+
+export function releaseQueue(ask, token, folded = false) {
+  update(state => {
+    const a = pendingQueue(ask, state);
+    if (!token || a?.queueAction?.token !== token) return;
+    if (folded) a.queueAction.kind = "folded";
+    else delete a.queueAction;
+  });
+}
+
+// Only a live page establishes identity. Background previews cannot override
+// it, and a sent answer remains pending until the matching terminal receipt.
+export function recordQueue(ask, event) {
+  return update(state => {
+    const a = pendingQueue(ask, state);
+    if (!a) return;
+    // The title may clear while hc is acknowledging an already sent answer.
+    if (event.type !== "submitted" && Boolean(a.gone_since) !== (event.type === "receipt")) return;
+    switch (event.type) {
+      case "receipt": {
+        const compact = text => text.replace(/\s/g, "");
+        if (compact(a.question) !== compact(event.question)) return;
+        Object.assign(a, { state: "delivered", answer: event.answer, answered_at: Date.now() });
+        delete a.queueAction;
+        delete a.moreQuestions;
+        delete a.gone_since;
+        delete a.submitted;
+        break;
+      }
+      case "preview":
+        if (!a.queueKey) a.question = event.question;
+        break;
+      case "page":
+        if (queueAction(a)?.kind === "send") return;
+        delete a.queueAction;
+        if (a.queueKey !== event.key) {
+          delete a.moreQuestions;
+          Object.assign(a, { queueKey: event.key, question: event.question, submitted: null });
+        }
+        break;
+      case "submitted":
+        if (a.queueKey !== event.key || a.queueAction?.token !== event.token) return;
+        delete a.queueAction;
+        a.submitted = event.answer;
+        a.moreQuestions = event.more;
+        break;
+    }
+    return a;
+  });
 }

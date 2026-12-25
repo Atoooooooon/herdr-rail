@@ -1,9 +1,10 @@
 // The space panel: the `panel` column at the window's right, the `panel-body` stack its render slots.
 // Each space keeps its record in t3.panels (docs/internals/storage.md). Where Herdr's own layout docks the Review extra in its
 // stack instead (no `panel-empty` slot), the host owns the head and these only show the page.
-import { layout, run, spaces, shared, setShared, exec, window } from "herdr";
+import { layout, run, spaces, shared, setShared, window } from "herdr";
 import { KEY } from "./store.js";
 import { GROUP_GAP } from "./button.js";
+import { repositoryRoot } from "./review-git.js";
 import { workFolder } from "./terminal-context.js";
 import { surfaceActivate, surfaceAdd, surfaceOpenFile, surfaceNavigate, surfaceClose, surfaceResetFiles } from "./surfaces.js";
 
@@ -213,8 +214,7 @@ export const reviewRepo = async (space = activeSpaceId()) => {
   if (!sp) return { root: null, problem: "No space is open." };
   if (sp.machine) return { root: null, problem: "Review is unavailable on remote spaces." };
   const folder = workFolder(sp.id);
-  const top = folder ? await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"], { cwd: folder }).catch(() => null) : null;
-  const root = top?.code === 0 && top.stdout?.trim();
+  const root = folder ? await repositoryRoot(folder) : null;
   return root ? { root, problem: "" } : { root: null, problem: "This tab's folder is not in a Git repository." };
 };
 

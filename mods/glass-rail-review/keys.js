@@ -1,3 +1,4 @@
+import { worktreeList } from "./worktrees.js";
 import { step, menuJump } from "./list.js";
 import { settingsBack, submitModel } from "./settings.js";
 import { foldOptions, foldAll } from "./diff.js";
@@ -8,6 +9,12 @@ import { NAV_NARROW } from "./nav-column.js";
 
 export function reviewKey(view, e, cx) {
   // Typing a model name isn't a shortcut; Escape closes the panel. An open submenu has the keyboard.
+  if (view.popup === "worktrees") {
+    if (e.keystroke === "escape") { view.closePopup(cx); view.handle.focus(); cx.stop_propagation(); return; }
+    const to = step(e, view.worktreeAt, worktreeList(view).length);
+    if (to >= 0) { view.worktreeAt = to; cx.stop_propagation(); cx.notify(); }
+    return;
+  }
   if (view.popup === "settings") {
     const page = view.settingsPage;
     // Escape closes the submenu, then the panel; ← the submenu, but in the model's search only once it's empty (else it's the caret's).

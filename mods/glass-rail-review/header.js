@@ -6,6 +6,7 @@ import { ghostButton, GROUP_GAP } from "./button.js";
 import { trigger } from "./trigger.js";
 import { tip } from "./tip.js";
 import { popupClosed } from "./review-menu.js";
+import { worktreeButton } from "./worktrees.js";
 import { treeOf } from "./files.js";
 import { scopeHeader } from "./scope-header.js";
 import { navStacked, setNavStacked, navToggle, setNavOpen, NAV_NARROW } from "./nav-column.js";
@@ -54,7 +55,7 @@ export function head(view) {
     parts.push({ text: `+${files.reduce((n, f) => n + f.additions, 0)}`, color: "ansi2" }, { text: `−${files.reduce((n, f) => n + f.deletions, 0)}`, color: "ansi1" },
       { text: `${done}/${files.length}`, color: "dim" });
     const a = r.analysis, { error } = analysisStatus(view);
-    const compact = view.width < COMPACT;
+    const compact = view.width < COMPACT + (view.workspace ? 150 : 0);
     // As the app's DiffAnalyzeButton, the analysis's state is the button's: running or failed, it opens the status; without
     // a working mark of its own while running, as the pane's header marks the review working;
     // an agent, the settings. An analysis of an older version (the app has none) says so after its Re-analyze.
@@ -88,9 +89,10 @@ export function header(view, t, head) {
   // the icons a group's gap apart (P3). No rule under it, as T3's subheaders in the panel.
   const icons = head.buttons.filter(b => !b.text), words = head.buttons.filter(b => b.text), open = view.treeOpen();
   return h_flex().id("review-header").h(HEADER).flex_none().px(12).gap(8).items_center().overflow_hidden()
+    .when(Boolean(view.workspace), el => el.child(worktreeButton(view, t)))
     .child(scopeHeader(view, t))
     // The counts hold, as T3's stats beside its tools: a long commit subject truncates instead.
-    .when(head.parts.length > 0, el => el.child(h_flex().id("review-counts").flex_none().gap(4).items_center().text_size(11)
+    .when(head.parts.length > 0 && (!view.workspace || view.width >= 600), el => el.child(h_flex().id("review-counts").flex_none().gap(4).items_center().text_size(11)
       .children(head.parts.map(p => div().text_color(t[p.color] ?? t.dim).child(p.text)))))
     .child(div().flex_1())
     .children(words.map(b => button(view, t, b.id, b.text, b.pops ? (cx, keys) => view.togglePopup(b.pops, cx, keys) : b.run,

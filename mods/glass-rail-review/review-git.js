@@ -22,12 +22,17 @@ const browserPath = page => encodeURI(page).replaceAll("#", "%23");
 export const argPage = (args, branch) => browserPath(args[0] === "--worktree" ? "/worktree"
   : args[0] ? `/${args[0].includes("...") ? "compare" : "commit"}/${args[0]}` : `/branch/${branch}`);
 
+export async function repositoryRoot(folder) {
+  const top = await git(folder, ["rev-parse", "--show-toplevel"]);
+  return top.code === 0 ? top.stdout.trim() || null : null;
+}
+
 /** The counts for the repository at `cwd`: { root, branch, upstream, base, baseRef, changed, ahead, behind, unmerged, newer, gone }, or null outside one. */
 export async function readReview(cwd) {
-  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) return null;
+  const root = await repositoryRoot(cwd);
+  if (!root) return null;
   // File by file, as the page it opens lists them: plain status folds a new folder into one line.
-  const root = top.stdout.trim(), status = await git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"]);
+  const status = await git(root, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"]);
   if (status.code !== 0) return null;
   const review = { root, branch: null, upstream: null, base: null, baseRef: null, changed: 0, ahead: 0, behind: 0, unmerged: 0, newer: 0, gone: false };
   let ab = false, lines = 0;
@@ -97,35 +102,78 @@ export async function readRefs(root) {
     .map(([, kind, ...rest]) => ({ name: rest.join("/"), remote: kind === "remotes" ? rest[0] : null }));
 }
 
-// Inspect only projects and project groups, including symlinked groups. A .git file
-// (linked worktree) is a boundary just like a .git directory.
+// Stop at each Git boundary, following symlinked project groups at most
+// three levels (for example work/task/server). Never descend into dependencies.
 const DISCOVER = String.raw`
-emit() {
-  (cd -P "./$1" && printf '%s\000%s\000' "$PWD" "$1")
+discover() {
+  for path in "$1"*; do
+    [ -d "$path" ] || continue
+    case "$path" in node_modules|*/node_modules) continue ;; esac
+    if [ -e "$path/.git" ]; then
+      (cd -P "./$path" && printf '%s\000%s\000' "$PWD" "$path") || exit 1
+    elif [ "$2" -gt 1 ]; then
+      discover "$path/" "$(($2 - 1))"
+    fi
+  done
 }
-for group in *; do
-  [ -d "$group" ] && [ "$group" != node_modules ] || continue
-  if [ -e "$group/.git" ]; then
-    emit "$group" || exit 1
-  else
-    for repo in "$group"/*; do
-      [ -e "$repo/.git" ] || continue
-      emit "$repo" || exit 1
-    done
-  fi
-done
+discover "" 3
 `;
 
-export async function workspaceRepos(folder) {
-  const scan = await exec("sh", ["-c", DISCOVER], { cwd: folder });
-  if (scan.code !== 0) throw new Error(scan.stderr || "Cannot list workspace repositories.");
-  const paths = scan.stdout.split("\0"), roots = new Map();
-  for (let i = 0; i + 1 < paths.length; i += 2) {
-    if (!roots.has(paths[i])) roots.set(paths[i], paths[i + 1]);
+async function worktreeEntries(root) {
+  const result = await git(root, ["worktree", "list", "--porcelain", "-z"]);
+  if (result.code !== 0) throw new Error(result.stderr || "Cannot list Git worktrees.");
+  return result.stdout.split("\0\0").flatMap((record, index) => {
+    const [path, ...fields] = record.split("\0");
+    if (!path.startsWith("worktree ") || fields.some(f => f === "bare" || /^prunable( |$)/.test(f))) return [];
+    // Git lists the primary checkout first. A bare first record has no checkout.
+    return [{ root: path.slice("worktree ".length), primary: index === 0 }];
+  });
+}
+
+export async function worktreeRoots(root) {
+  return (await worktreeEntries(root)).map(entry => entry.root);
+}
+
+export async function workspaceRepos(folder, anchor = null, registered) {
+  const roots = new Map(), failures = new Map(), current = new Set();
+  if (anchor) {
+    for (const root of registered ?? await worktreeRoots(anchor)) roots.set(root, root);
+  } else {
+    const scan = await exec("sh", ["-c", DISCOVER], { cwd: folder });
+    if (scan.code !== 0) throw new Error(scan.stderr || "Cannot list workspace repositories.");
+    const paths = scan.stdout.split("\0");
+    for (let i = 0; i + 1 < paths.length; i += 2) {
+      if (!roots.has(paths[i])) roots.set(paths[i], paths[i + 1]);
+    }
+    // Preserve workspace-relative names in preference to registered paths.
+    const local = new Set(roots.keys()), primary = new Set(), seen = new Set();
+    for (const root of local) {
+      if (seen.has(root)) continue;
+      // A broken checkout should not hide the rest of the workspace.
+      const links = await worktreeEntries(root).catch(error => {
+        failures.set(root, String(error));
+        return [];
+      });
+      for (const { root: linked, primary: main } of links) {
+        if (main && local.has(linked)) primary.add(linked);
+        seen.add(linked);
+        if (!roots.has(linked)) roots.set(linked, linked);
+      }
+    }
+    // A task folder may itself contain only linked checkouts. In that case
+    // keep its local projects, never pull in siblings registered elsewhere.
+    for (const root of local) {
+      if (!primary.size || primary.has(root) || failures.has(root)) current.add(root);
+    }
   }
   const repos = [];
   for (const [root, label] of roots) {
-    const status = await git(root, ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"]);
+    if (failures.has(root)) {
+      repos.push({ root, label, files: [], error: failures.get(root) });
+      continue;
+    }
+    const status = await git(root, ["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=all"])
+      .catch(error => ({ code: -1, stderr: String(error) }));
     if (status.code !== 0) {
       repos.push({ root, label, files: [], error: status.stderr.trim() || "Git status failed" });
       continue;
@@ -140,5 +188,6 @@ export async function workspaceRepos(folder) {
     }
     repos.push({ root, label, branch, files });
   }
+  if (!anchor) for (const repo of repos) repo.current = current.has(repo.root);
   return repos.sort((a, b) => Number(Boolean(b.files.length)) - Number(Boolean(a.files.length)));
 }

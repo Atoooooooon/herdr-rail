@@ -5,8 +5,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, VirtualListScrollHandle, InputState, TextView } from "gpui-base";
 import { home, checking, exec, nextCommand, setShared, shared, spaces, theme, props, window as appWindow } from "herdr";
 import { panelState, surfacesFor, closeSurface, reviewRepo, surfaceBorn, reviewRequest, reviewShown, REVIEW_SHOWN, REVIEW_STATUS } from "./panel.js";
-import { workspaceRepos } from "./review-git.js";
-import { workFolder } from "./terminal-context.js";
+import { worktreeList, worktreeMenu } from "./worktrees.js";
+import { scanWorkspace, worktreeTarget } from "./workspace.js";
+import { workContext, workFolder } from "./terminal-context.js";
 import { buildItems, contentWidth, groupFiles, rowsToAsk, wrapColumns, CHAR, LOOKAHEAD } from "./rows.js";
 import { MOD, PANE, LU, DISABLED, HEADER, BELOW, pref, setPref, zoom, subState } from "./controls.js";
 import { GROUP_GAP } from "./button.js";
@@ -59,6 +60,18 @@ export default class ReviewPanel extends View {
     this.scopeSearch = InputState.new({ placeholder: "Search" });
     this.scopeSearch.on("change", (_e, cx) => { const s = this.shown(); if (!s) return; s.scopeListAt = 0; s.scrollTop = { ...s.scrollTop, "scope-list": 0 }; cx.notify(); });
     this.scopeSearch.on("submit", (_e, cx) => { const s = this.shown(); if (s) pickListed(s, scopeList(s)[s.scopeListAt], cx); });
+    this.worktreeSearch = InputState.new({ placeholder: "Search worktrees or branches" });
+    this.worktreeSearch.on("change", (_e, cx) => {
+      const s = this.shown();
+      if (s?.popup !== "worktrees") return;
+      s.worktreeAt = 0;
+      s.scrollTop = { ...s.scrollTop, worktrees: 0 };
+      cx.notify();
+    });
+    this.worktreeSearch.on("submit", (_e, cx) => {
+      const s = this.shown();
+      if (s?.popup === "worktrees") s.pickWorktree(worktreeList(s)[s.worktreeAt], cx);
+    });
     // The base picker's search, its lit row, and where its button is: Enter picks that row.
     this.baseAt = 0; this.baseX = null;
     this.refSearch = InputState.new({ placeholder: "Search refs" });
@@ -82,7 +95,7 @@ export default class ReviewPanel extends View {
           if (s?.popup) s.closePopup(cx);
           else if (page !== "menu") closeSurface();
         }
-        if ((name !== "scope" && name !== "settings" && name !== "base") || !s?.page) continue;
+        if ((name !== "scope" && name !== "settings" && name !== "base" && name !== "worktrees") || !s?.page || (name === "worktrees" && !s.workspace)) continue;
         if (!page || s.popup !== name) s.togglePopup(name, cx, true);
         if (name === "scope" && page === "commits") openScopePage(s, page, cx, 0);
         if (name === "settings" && ["language", "agent", "model"].includes(page)) openPage(s, page, cx, null, true);
@@ -93,7 +106,7 @@ export default class ReviewPanel extends View {
     const each = (f) => { for (const s of this.bySpace.values()) f(s); };
     cx.timer.every(1500, (cx) => each(s => { if (s.analyzing()) s.poll(cx); }));
     // A slow scan must finish before another periodic read is due.
-    cx.timer.every(15000, (cx) => each(s => { if (!s.workspace?.busy) s.refresh(cx); }));
+    cx.timer.every(15000, (cx) => each(s => { if (!s.scan) s.refresh(cx); }));
     // Unseen, a review is due a read, which follows within a second of it being seen again. A space closed leaves nothing.
     cx.timer.every(1000, (cx) => {
       const byId = new Map(spaces().map(s => [s.id, s]));
@@ -101,7 +114,7 @@ export default class ReviewPanel extends View {
         const sp = byId.get(id);
         if (!sp || !s.surfaceAlive()) { s.evict(); this.bySpace.delete(id); if (this.front === s) this.front = null; }
         else if (!s.readable()) s.deferRead();
-        else if (s.noRepo && !s.root && !s.loading) { if (!sp.machine && workFolder(id) !== s.startFolder) s.start(sp, cx); }
+        else if (s.noRepo && !s.workspace && !s.root && !s.loading) { if (!sp.machine && workFolder(id) !== s.startFolder) s.start(sp, cx); }
         else if (s.dirty) s.refresh(cx);
       }
     });
@@ -128,12 +141,12 @@ export default class ReviewPanel extends View {
     let s = panel.bySpace.get(space.id);
     const born = surfaceBorn("review", space.id);
     // A docked Review shares one slot across terminal tabs, unlike T3's own Review surface.
-    const folder = panelState().owns ? undefined : workFolder(space.id);
-    if (s && (s.surfaceBorn !== born || s.dockFolder !== folder)) { s.evict(); panel.bySpace.delete(space.id); if (panel.front === s) panel.front = null; s = null; }
-    if (!s) { s = Object.create(panel); s.begin(space.id, folder); panel.bySpace.set(space.id, s); }
+    const tab = space.tabs.find(t => t.active)?.id;
+    const { folder, session } = panelState().owns ? {} : workContext(space.id, tab);
+    if (s && (s.surfaceBorn !== born || s.dockFolder !== folder || s.session !== session)) { s.evict(); panel.bySpace.delete(space.id); if (panel.front === s) panel.front = null; s = null; }
+    if (!s) { s = Object.create(panel); s.begin(space.id, folder, session); panel.bySpace.set(space.id, s); }
     // Shown after another: the latest again, on its own timer, as is its list's scroll and its first read: none can start
     // while drawing (gpui-kit.d.ts). A request in that draw has asked for a read already.
-    const tab = space.tabs.find(t => t.active)?.id;
     if (panel.front !== s || s.tab !== tab) { s.tab = tab; panel.front = s; cx.timer.after(0, (cx) => panel.bring(s, space, cx)); }
     return s;
   }
@@ -159,6 +172,7 @@ export default class ReviewPanel extends View {
     // A run just asked for (startingUntil) keeps its state as it was, so the poll still sees it start, or a "not running" before then end nothing.
     const a = this.runState();
     this.awayAnalysis = this.analyzing() ? { state: a?.state ?? "none", error: a?.error ?? null } : null;
+    this.scan = null;
     this.evicted = true; this.dirty = true; this.restoreTo = this.current;
     this.loadId++; this.startId++; this.hiddenId++; this.loading = null; this.again = false; this.stale = false; this.error = null;
     this.review = null; this.switching = false; this.baseCommits = null; this.full.clear(); this.fullReads.clear(); this.parts.clear();
@@ -168,7 +182,8 @@ export default class ReviewPanel extends View {
   }
 
   // A space's review's own state, at its start: what review.shown says it showed, and requests from before it ignored.
-  begin(space, folder) {
+  begin(space, folder, session) {
+    this.session = session;
     this.dockFolder = folder;
     this.surfaceBorn = surfaceBorn("review", space);
     // What it showed, if that was this tab's: closed and added again, it starts from the default.
@@ -190,32 +205,32 @@ export default class ReviewPanel extends View {
   // diff panel opens, against the base picked for the space; a detached HEAD, with no branch, on its uncommitted changes.
   start(space, cx) {
     if (checking()) return;
+    this.error = null;
     this.startFolder = workFolder(space.id);
     // Evicted or closed meanwhile (evict bumps loadId): a late answer sets nothing and reads no further.
     const id = this.loadId, probe = this.startId = (this.startId ?? 0) + 1;
     const live = () => !this.evicted && id === this.loadId && probe === this.startId;
     cx.spawn(async (cx) => {
-      const { root } = await reviewRepo(space.id);
+      let root;
+      try {
+        ({ root } = await reviewRepo(space.id));
+      } catch (error) {
+        if (!live()) return;
+        this.error = String(error);
+        return cx.notify();
+      }
       if (!live()) return;
       if (this.root) return;
+      const folder = this.dockFolder;
+      if (folder !== undefined && !space.machine && (root || (folder && folder !== home() && folder !== "/"))) {
+        return scanWorkspace(this, cx, root);
+      }
       if (!root) {
-        const folder = this.dockFolder;
-        if (folder && folder !== home() && folder !== "/" && !space.machine) {
-          this.workspace = { repos: [], closed: new Set() };
-          return this.scanWorkspace(cx);
-        }
         this.noRepo = true;
         return cx.notify();
       }
       this.noRepo = false;
       this.root = root;
-      if (this.dockFolder !== undefined) {
-        const saved = reviewShown(space.id);
-        this.page = saved?.root === root ? saved.page : "/worktree";
-        this.base = saved?.root === root ? saved.base ?? this.page : this.page;
-        this.load(cx);
-        return cx.notify();
-      }
       const head = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "symbolic-ref", "--short", "-q", "HEAD"], { cwd: root }).catch(() => null);
       const branch = head?.code === 0 && head.stdout.trim();
       if (!live()) return;
@@ -224,44 +239,17 @@ export default class ReviewPanel extends View {
     });
   }
 
-  scanWorkspace(cx) {
-    const tree = this.workspace;
-    if (tree.busy) { tree.again = true; return; }
-    tree.again = false;
-    tree.busy = true;
-    cx.notify();
-    cx.spawn(async cx => {
-      try {
-        tree.repos = await workspaceRepos(this.dockFolder);
-        tree.rows = null;
-        tree.error = null;
-      } catch (error) {
-        tree.error = String(error);
-      } finally {
-        tree.busy = false;
-      }
-      // A file pick may have transferred this tree to a new review during the scan.
-      const current = this.panel.bySpace.get(this.space);
-      if (!current || current.evicted || current.workspace !== tree) return;
-      if (tree.again) return current.refresh(cx);
-      if (!tree.error) {
-        const active = tree.repos.find(r => r.root === current.root);
-        const changed = tree.repos.find(r => r.files.length);
-        // Keep explicit history pages. On a clean worktree, move to the
-        // next change or read the empty diff so history stays accessible.
-        const target = active && (current.page !== "/worktree" || active.files.length)
-          ? active : changed ?? active ?? tree.repos.find(r => !r.error);
-        if (target && target !== active) return current.showRepo(target.root, target.files[0]?.path, cx);
-        if (!target && !tree.repos.length) {
-          current.workspace = null;
-          current.noRepo = true;
-          current.page = current.root = null;
-          current.forget();
-        }
-      }
-      if (current.root) current.load(cx);
-      cx.notify();
-    });
+  pickWorktree(choice, cx) {
+    if (!choice) return;
+    const target = worktreeTarget(this, choice.repos);
+    if (!target) return;
+    this.closePopup(cx);
+    this.handle.focus();
+    this.workspace.selection = choice.key;
+    this.workspace.rows = null;
+    this.workspace.open = true;
+    if (target.root !== this.root) return this.chooseRepo(target.root, target.files[0]?.path, cx);
+    this.refresh(cx);
   }
 
   chooseRepo(root, path, cx) {
@@ -278,8 +266,9 @@ export default class ReviewPanel extends View {
     // Keep the workspace scroll and folds. Isolate the previous daemon reads,
     // marks and scope state in their old view just as on a folder change.
     const next = Object.create(this.panel);
-    next.begin(this.space, this.dockFolder);
+    next.begin(this.space, this.dockFolder, this.session);
     next.workspace = this.workspace;
+    next.scan = this.scan;
     next.width = this.width; next.height = this.height;
     next.root = root;
     next.page = next.base = "/worktree";
@@ -322,6 +311,7 @@ export default class ReviewPanel extends View {
 
   // Drop the visible period's reads and merge their retries into the next page refresh.
   deferRead() {
+    this.scan = null;
     if (!this.dirty) {
       this.hiddenId++;
       if (this.page) this.loadId++;
@@ -332,7 +322,7 @@ export default class ReviewPanel extends View {
   refresh(cx) {
     if (!this.readable()) return this.deferRead();
     this.dirty = false;
-    if (this.workspace) return this.scanWorkspace(cx);
+    if (this.workspace || (this.dockFolder && this.root)) return scanWorkspace(this, cx);
     this.load(cx);
   }
 
@@ -376,7 +366,7 @@ export default class ReviewPanel extends View {
   // What this space's review shows: for the Review bar to light its count, and to show it again after a restart.
   // `label`: its scope button's words (a commit's subject once read), so Details names the same range.
   // `born`: the tab it was shown in (panel.js), so a closed tab's range isn't taken for a new one's, here or in Details.
-  publish() { if (this.page) this.keep(REVIEW_SHOWN, { root: this.root, page: this.page, base: this.base, label: scopeOf(this).label, ...(this.surfaceBorn != null && { born: this.surfaceBorn }) }); }
+  publish() { if (this.page) this.keep(REVIEW_SHOWN, { root: this.root, page: this.page, base: this.base, label: scopeOf(this).label, ...(this.dockFolder && { folder: this.dockFolder, session: this.session, selection: this.workspace?.selection }), ...(this.surfaceBorn != null && { born: this.surfaceBorn }) }); }
 
   diffCommits() { return diffCommits(this); }
 
@@ -394,6 +384,11 @@ export default class ReviewPanel extends View {
     if (this.popup === name) return this.closePopup(cx);
     releaseScope(this);
     this.popup = name; this.foldAt = openLit(keys);
+    if (name === "worktrees") {
+      this.worktreeSearch.set_value("");
+      this.worktreeAt = Math.max(0, worktreeList(this).findIndex(c => c.key === this.workspace.selection));
+      this.worktreeSearch.focus();
+    }
     if (name === "settings") loadSettings(this, cx);
     // On the row shown, so ↑/↓ start from it.
     if (name === "scope") openScope(this, cx, openLit(keys));
@@ -557,9 +552,10 @@ export default class ReviewPanel extends View {
     const s = this.spaceReview(space, cx);
     s.follow(cx);
     if (!s.scroll) return starting();
-    if (s.workspace && !s.page && !s.workspace.busy) {
+    if (!s.page && s.error) return note(errorBar(t, "review-error", s.error, cx => s.start(space, cx), s));
+    if (s.workspace && !s.page && !s.scan) {
       const message = s.workspace.error || s.workspace.repos.find(r => r.error)?.error;
-      if (message) return note(errorBar(t, "workspace-error", message, cx => s.scanWorkspace(cx), s));
+      if (message) return note(errorBar(t, "workspace-error", message, cx => s.refresh(cx), s));
     }
     if (!s.page) return s.noRepo ? note(emptyState(t, "review-empty", `${LU}/file-diff.svg`, "Not a git repository", "The folder this tab works in isn't in a git repository.")) : starting();
     return s.draw(cx);
@@ -633,6 +629,7 @@ export default class ReviewPanel extends View {
         .when(Boolean(this.review), el => el.child(diffView(this, t)))
         .when(!this.review && !this.error, el => el.child(loadingState("mods/glass-rail-review", t, "review-loading", "Loading the review…"))));
     const tools = this.head();
+    if (this.popup === "worktrees" && !this.workspace) this.popup = null;
     if (this.popup === "fold" && !tools.buttons.some(b => b.pops === "fold")) this.popup = null;
     return v_flex().id("review-pane").relative().size_full().min_h(0).text_color(t.foreground).text_size(12)
       // cmd-w and cmd-t are keys.json's (mod:review): review.close, t3-chrome.surface-menu.
@@ -645,7 +642,7 @@ export default class ReviewPanel extends View {
         if (Math.abs(width - this.width) >= 1 || Math.abs(height - this.height) >= 1) { this.width = width; this.height = height; cx.notify(); }
       })
       .child(header(this, t, tools))
-      .when(Boolean(this.workspace?.error), el => el.child(errorBar(t, "workspace-error", this.workspace.error, cx => this.scanWorkspace(cx), this)))
+      .when(Boolean(this.workspace?.error), el => el.child(errorBar(t, "workspace-error", this.workspace.error, cx => this.refresh(cx), this)))
       .when(!stacked && Boolean(tabs), el => el.child(tabs))
       .child(div().flex_1().min_h(0).child(withNav(t, "review", stacked ? this.height - HEADER : this.width, {
         open: this.navShown, stacked, content,
@@ -653,6 +650,7 @@ export default class ReviewPanel extends View {
       })).when(Boolean(this.switching), el => el.opacity(DISABLED)))
       // Built only while open: render runs on every live change, and a catalog runs to hundreds of rows.
       // Each 4 under its button (T3's sideOffset) in the header.
+      .when(this.popup === "worktrees", el => el.child(worktreeMenu(this, t)))
       .when(this.popup === "settings", el => el.child(div().id("settings-anchor").absolute().top(below).right(right).child(settingsPanel(this, t))))
       .when(this.popup === "settings" && Boolean(this.settingsPage), el => el.child(settingsSub(this, t)))
       // Under its button, the one left of the gear.

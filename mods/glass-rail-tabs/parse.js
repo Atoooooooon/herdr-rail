@@ -2,6 +2,8 @@
 // status report, and the classifier's answer. Pure functions, no Herdr import: `node --test
 // tests/` runs them against real screens in tests/fixtures.
 
+import { queueFrame } from "./queue-frame.js";
+
 // A prompt the person sent, not the input box at the bottom (which sits under a rule
 // and may hold text typed but not yet sent).
 function sentPrompt(lines, i) {
@@ -184,10 +186,18 @@ export function parseClaudeMessage(text) {
 // Codex prints the question in the transcript even while the input menu is folded.
 // A reply has its own heading and an indented answer separated by a blank line.
 export function queueTranscript(text) {
+  const frame = queueFrame(text);
+  if (frame?.key) return { question: frame.question };
+  // A folded single question may still have a transcript preview. It
+  // supplies no choices and must not be mistaken for a previous receipt.
+  if (frame && !(frame.hidden && frame.total === 1)) return null;
   const lines = text.replace(/\r/g, "").split("\n");
   const at = lines.findLastIndex(line => /^(?:\? |↪ Re: )/.test(line));
   if (at < 0) return null;
   const reply = lines[at].startsWith("↪ Re: ");
+  if (frame && reply) return null;
+  // Without a menu there is no cursor to disambiguate a batch of questions.
+  if (!reply && lines.slice(0, at).findLast(line => /^(?:\? |↪ Re: )/.test(line))?.startsWith("? ")) return null;
   let i = at + 1;
   const readBlock = first => {
     const block = [first];

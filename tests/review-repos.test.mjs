@@ -1,26 +1,33 @@
+import { branchLabel, worktreeList, selectedWorktrees } from "../mods/glass-rail-review/worktrees.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { workContext } from "../mods/glass-rail-review/terminal-context.js";
 import ReviewPanel from "../mods/glass-rail-review/main.js";
 import { foldOptions, foldAll } from "../mods/glass-rail-review/diff.js";
 import { reviewKey } from "../mods/glass-rail-review/keys.js";
+import { worktreeTarget } from "../mods/glass-rail-review/workspace.js";
 import { workspaceRepos } from "../mods/glass-rail-review/review-git.js";
 import { workspaceRows } from "../mods/glass-rail-review/workspace-tree.js";
 import { navSize, navStacked, setNavStacked } from "../mods/glass-rail-review/nav-column.js";
 
-test("Review discovers linked projects and refreshes the tree and selection after a commit", async t => {
-  const base = mkdtempSync(join(tmpdir(), "rail review "));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+function useLocalGit(t) {
   const previous = globalThis.__herdr.exec;
   t.after(() => { globalThis.__herdr.exec = previous; });
-  globalThis.__herdr.exec = (cmd, args, { cwd }) => {
+  globalThis.__herdr.exec = async (cmd, args, { cwd }) => {
     const result = spawnSync(cmd, args, { cwd, encoding: "utf8" });
     assert.ifError(result.error);
     return { ...result, code: result.status };
   };
+}
+
+test("Review discovers linked projects and refreshes the tree and selection after a commit", async t => {
+  const base = mkdtempSync(join(tmpdir(), "rail review "));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  useLocalGit(t);
   const folder = join(base, "workspace"), repo = join(base, "ai", "project");
   mkdirSync(folder);
   assert.deepEqual(await workspaceRepos(folder), []);
@@ -50,11 +57,20 @@ test("Review discovers linked projects and refreshes the tree and selection afte
   const view = Object.create(panel);
   Object.assign(panel, { panel, front: view, bySpace: new Map([["space", view]]) });
   view.begin("space", folder);
-  const tree = view.workspace = { repos: choices, closed: new Set() };
+  // Explicit All still follows changes between checkouts. The default stays local.
+  const tree = view.workspace = { repos: choices, closed: new Set(), anchor: null, selection: null };
   Object.assign(view, { root: choices[0].root, page: "/worktree", scroll: {}, readable: () => true });
   git("-C", repo, "add", "new 文件.txt");
   git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "finish");
   writeFileSync(join(folder, "work", "other.txt"), "changed");
+  const current = { repos: await workspaceRepos(folder), closed: new Set() };
+  assert.deepEqual(selectedWorktrees(current).repos.map(r => r.label), ["ai/project"]);
+  assert.deepEqual(workspaceRows(current, null, null, true), []);
+  const task = join(base, "task");
+  mkdirSync(task);
+  symlinkSync(join(folder, "work"), join(task, "client"));
+  const linkedOnly = {repos:await workspaceRepos(task), closed:new Set()};
+  assert.deepEqual(selectedWorktrees(linkedOnly).repos.map(r => r.label), ["client"]);
   panel.bring(view, { id: "space" }, cx);
   await Promise.all(tasks);
   const next = panel.bySpace.get("space");
@@ -140,4 +156,154 @@ test("the fold menu separates tree and diff actions and skips ineffective choice
   assert.deepEqual(options(), ["expand-all"]);
   foldAll(view, foldOptions(view)[0], {});
   assert.equal(view.collapsed.size, 0);
+});
+
+test("workspace discovers nested project checkouts and registered worktrees outside the folder", async t => {
+  const base = mkdtempSync(join(tmpdir(), "rail trees "));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  useLocalGit(t);
+  const folder = join(base, "workspace"), repo = join(folder, "work", "App A", "client");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: base, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git("init", "-b", "main", repo);
+  git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "initial");
+  git("-C", repo, "worktree", "add", "--detach", join(base, "external tree"));
+  git("init", join(folder, "work", "App A", "api"));
+  git("init", join(folder, "work", "node_modules", "ignored"));
+  writeFileSync(join(repo, "file.txt"), "one");
+  const repos = await workspaceRepos(folder);
+  assert.equal(repos.length, 3);
+  assert.deepEqual(selectedWorktrees({repos}).repos.map(r => r.label).sort(), ["work/App A/api", "work/App A/client"]);
+  const directlyOpened = await workspaceRepos(repo, repo);
+  assert.equal(directlyOpened.length, 2);
+  assert.equal(selectedWorktrees({repos:directlyOpened, anchor:directlyOpened[1].root}).key, directlyOpened[1].root);
+  assert.ok(directlyOpened.every(r => r.root !== repos.find(r => r.label.endsWith("/api")).root));
+  assert.equal(repos[0].label, "work/App A/client");
+  assert.ok(repos.some(r => r.branch === "HEAD" && r.root.endsWith("/external tree")));
+});
+
+test("worktree picks isolate equal branch names, clean checkouts and project groups", () => {
+  const repos = ["work/A/api", "work/A/web", "work/B/web", "clean"].map((label, i) => ({
+    label, root: "/" + label, branch: "feature/shared", files: i === 3 ? [] : [{ path: "file.txt" }],
+  }));
+  const panel = new ReviewPanel(), view = Object.create(panel), cx = { notify() {} };
+  Object.assign(panel, { panel, bySpace: new Map([["one", view]]), handle: { focus() {} } });
+  view.begin("one", "/workspace");
+  const workspace = { repos, closed: new Set() };
+  Object.assign(view, { workspace, root: repos[2].root, page: "/worktree", worktreeSearch: { value: () => "WORK/a" } });
+  const matches = worktreeList(view);
+  assert.deepEqual(matches.map(m => m.label), ["work/A", "work/A/api", "work/A/web"]);
+  view.pickWorktree(matches[0], cx);
+  const next = panel.bySpace.get("one");
+  assert.equal(next.root, "/work/A/api");
+  assert.equal(view.evicted, true);
+  assert.deepEqual(workspaceRows(workspace, next.root, null, true).filter(r => r.dir).map(r => r.path), ["/work/A/api", "/work/A/web"]);
+  next.worktreeSearch = { value: () => "SHARED" };
+  assert.equal(worktreeList(next).length, 4);
+  next.pickWorktree(worktreeList(next)[3], cx);
+  const clean = panel.bySpace.get("one");
+  assert.equal(clean.root, "/clean");
+  assert.equal(worktreeTarget(clean, selectedWorktrees(workspace).repos).root, "/clean");
+  assert.deepEqual(workspaceRows(workspace, clean.root, null, true), []);
+  workspace.repos = repos.slice(0, 3);
+  assert.equal(selectedWorktrees(workspace).key, null);
+});
+
+test("worktree labels show the last branch component while search keeps the full ref", () => {
+  const branch = "task/1006494-browserless";
+  assert.equal(branchLabel(branch), "1006494-browserless");
+  assert.equal(branchLabel("team/task/1006494-chromium-pool"), "1006494-chromium-pool");
+  assert.equal(branchLabel("HEAD"), "HEAD");
+  assert.equal(branchLabel("dev-3.14.1"), "dev-3.14.1");
+  const workspace = { repos: [{ root: "/repo", label: "repo", branch }] };
+  const matches = worktreeList({ workspace, worktreeSearch: { value: () => "task/1006494" } });
+  assert.equal(matches[0].branch, branch);
+});
+
+test("refresh discovers a first linked worktree and releases a removed checkout", async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "rail linked ")));
+  t.after(() => rmSync(base, {recursive:true, force:true}));
+  useLocalGit(t);
+  const repo = join(base, "repo"), linked = join(base, "linked");
+  const git = (...args) => {
+    const r = spawnSync("git", args, {cwd:base, encoding:"utf8"});
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git("init", repo);
+  git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "init");
+  const panel = new ReviewPanel(), view = Object.create(panel);
+  const cx = { notify() {}, spawn(fn) { this.job = fn(this); } };
+  Object.assign(panel, {panel, bySpace:new Map([["one", view]]), readable: () => true, load() {}, handle:{focus(){}}});
+  view.begin("one", repo);
+  Object.assign(view, {root:repo, page:"/worktree"});
+  git("-C", repo, "worktree", "add", "--detach", linked);
+  view.refresh(cx); await cx.job;
+  assert.equal(view.workspace?.repos.length, 2);
+  assert.equal(view.workspace.selection, repo);
+  view.pickWorktree(selectedWorktrees({...view.workspace, selection:linked}), cx);
+  const next = panel.bySpace.get("one");
+  assert.equal(next.root, linked);
+  git("-C", repo, "worktree", "remove", linked);
+  next.refresh(cx); await cx.job;
+  const restored = panel.bySpace.get("one");
+  assert.equal(restored.root, repo);
+  assert.ok(!restored.workspace);
+});
+
+test("a hidden workspace discards in-flight scans and discovers projects after being empty", async t => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "rail empty ")));
+  t.after(() => rmSync(folder, {recursive:true, force:true}));
+  useLocalGit(t);
+  const panel = new ReviewPanel(), view = Object.create(panel);
+  const cx = { notify() {}, spawn(fn) { this.job = fn(this); } };
+  Object.assign(panel, {panel, bySpace:new Map([["one", view]]), readable: () => true});
+  view.begin("one", folder);
+  const tree = view.workspace = {repos:[], closed:new Set(), anchor:null};
+  view.refresh(cx); await cx.job;
+  assert.equal(view.noRepo, true);
+  const root = join(folder, "new");
+  assert.equal(spawnSync("git", ["init", root]).status, 0);
+  view.refresh(cx);
+  view.deferRead();
+  await cx.job;
+  assert.deepEqual(tree.repos, []);
+  assert.equal(view.root, null);
+  view.refresh(cx); await cx.job;
+  assert.equal(panel.bySpace.get("one").root, root);
+});
+
+test("refresh detects git init in the workspace folder itself", async t => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "rail init ")));
+  t.after(() => rmSync(folder, {recursive:true, force:true}));
+  useLocalGit(t);
+  const panel = new ReviewPanel(), view = Object.create(panel);
+  const cx = { notify() {}, spawn(fn) { this.job = fn(this); } };
+  Object.assign(panel, {panel, bySpace:new Map([["one", view]]), readable: () => true, load() {}});
+  view.begin("one", folder);
+  view.workspace = {repos:[], closed:new Set(), anchor:null};
+  view.refresh(cx); await cx.job;
+  assert.equal(view.noRepo, true);
+  assert.equal(spawnSync("git", ["init", folder]).status, 0);
+  view.refresh(cx); await cx.job;
+  assert.equal(view.root, folder);
+  assert.equal(view.page, "/worktree");
+  assert.equal(view.noRepo, false);
+});
+
+test("a new tab in the same folder does not inherit another tab's Review filter", () => {
+  const panel = new ReviewPanel(), cx = {timer:{after(){}}};
+  Object.assign(panel, {panel, bySpace:new Map()});
+  const space = {id:"local", tabs:[{id:"first",active:true}]};
+  const panes = ["first", "second"].map(tab => ({tab, terminal:"term-" + tab, cwd:"/same"}));
+  assert.deepEqual(workContext(space.id, "first", panes), {folder:"/same", session:"term-first"});
+  assert.deepEqual(workContext(space.id, "second", panes), {folder:"/same", session:"term-second"});
+  const first = panel.spaceReview(space, cx);
+  first.workspace = {selection:"/previous"};
+  space.tabs = [{id:"second", active:true}];
+  const second = panel.spaceReview(space, cx);
+  assert.equal(first.evicted, true);
+  assert.equal(second.workspace, undefined);
+  assert.equal(second.dockFolder, first.dockFolder);
 });
