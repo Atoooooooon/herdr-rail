@@ -6,6 +6,8 @@ import { realpathSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workContext } from "../mods/glass-rail-review/terminal-context.js";
+import { ALL_CHANGES } from "../mods/glass-rail-review/groups.js";
+import { treeOf, toggleDir, showGroup } from "../mods/glass-rail-review/files.js";
 import ReviewPanel from "../mods/glass-rail-review/main.js";
 import { foldOptions, foldAll } from "../mods/glass-rail-review/diff.js";
 import { reviewKey } from "../mods/glass-rail-review/keys.js";
@@ -306,4 +308,63 @@ test("a new tab in the same folder does not inherit another tab's Review filter"
   assert.equal(first.evicted, true);
   assert.equal(second.workspace, undefined);
   assert.equal(second.dockFolder, first.dockFolder);
+});
+
+test("one click opens a compact directory chain up to files or a fork", () => {
+  const chain = "packages/mcp-server/test/fixtures/workflows";
+  const group = {files:[chain + "/sample.json", chain + "/nested/one.txt",
+    "plugins/fde-hub/skills/a/a.md", "plugins/fde-hub/skills/b/b.md"], missing:[], children:[]};
+  const view = {review:{}, group:()=>group, flipped:new Set()};
+  const cx = {notify() {}};
+  const click = () => toggleDir(view, treeOf(view)[0], cx);
+  click();
+  assert.deepEqual(treeOf(view).map(r => r.name), [
+    "packages / mcp-server / test / fixtures / workflows", "sample.json", "nested", "plugins / fde-hub / skills"
+  ]);
+  click();
+  assert.equal(treeOf(view).length, 2);
+  click();
+  assert.equal(treeOf(view)[1].name, "sample.json");
+  toggleDir(view, treeOf(view).at(-1), cx);
+  assert.deepEqual(treeOf(view).slice(-2).map(r => [r.name, r.open]), [["a",false],["b",false]]);
+});
+
+test("keyboard opens a merged workspace row even if an intermediate folder was closed", () => {
+  const workspace = {folders:true, closed:new Set(["/repo/a", "/repo/a/b"]),
+    repos:[{root:"/repo", files:[{path:"a/b/c/file.txt"}]}]};
+  const view = {workspace, root:"/repo", page:"/worktree", treeShown:true, focusPath:"/repo/a/b/c"};
+  treeOf(view);
+  reviewKey(view, {keystroke:"right"}, {notify(){}, stop_propagation(){}});
+  assert.equal(treeOf(view).at(-1).name, "file.txt");
+  assert.equal(workspace.closed.size, 0);
+});
+
+test("workspace category switches filter files and folder actions without losing the overview", () => {
+  const group = (key, files, children = []) => ({key, files, children, missing:[], notes:{}});
+  const files = ["src/readme.md", "src/app.js", "src/test.js"].map(path => ({path, status:"M"}));
+  const review = {files, groups:[group("docs", [files[0].path]), group("code", [files[1].path]),
+    group("tests", [], [group("unit", [files[2].path])])]};
+  const view = new ReviewPanel();
+  view.begin("demo", "/workspace");
+  Object.assign(view, {root:"/app", page:"/worktree", review, scrollToTop(){},
+    workspace:{closed:new Set(), repos:[{root:"/app", files}, {root:"/other", files:[{path:"src/app.js"}]}]}});
+  const paths = () => treeOf(view).filter(r => !r.dir).map(r => r.path);
+  const pick = key => showGroup(view, key, {notify(){}});
+  assert.equal(paths().length, 4);
+  pick("docs");
+  assert.deepEqual(paths(), ["/app/src/readme.md"]);
+  pick("code");
+  assert.deepEqual(paths(), ["/app/src/app.js"]);
+  view.workspace.folders = true;
+  pick("tests");
+  assert.deepEqual(paths(), ["/app/src/test.js"]);
+  assert.equal(treeOf(view)[0].count, 1);
+  assert.deepEqual(treeOf(view)[1].owner.files.map(f => f.path), ["src/test.js"]);
+  view.workspace.scrollTop = {"review-files": 240};
+  pick(ALL_CHANGES);
+  assert.equal(view.workspace.scrollTop["review-files"], 0);
+  view.select("src/app.js", {notify(){}}, {scroll:false});
+  assert.equal(view.groupKey, ALL_CHANGES);
+  assert.equal(view.group().files.length, 3);
+  assert.equal(paths().length, 4);
 });

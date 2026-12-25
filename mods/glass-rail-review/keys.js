@@ -56,7 +56,7 @@ export function reviewKey(view, e, cx) {
     if (k.at !== undefined) { view.focusPath = rows[k.at].path; revealRow(view.workspace ?? view, TREE, view.focusPath); }
     else if (row.repo) { view.focusPath = row.path; pickWorkspace(view, row, cx); }
     else if (row.group && k.pick) { view.focusPath = row.path; pickGroup(view, row, cx); }
-    else if (row.dir) { view.focusPath = row.path; toggleDir(view, row.path, cx); }
+    else if (row.dir) { view.focusPath = row.path; toggleDir(view, row, cx); }
     else if (!row.missing) { view.focusPath = row.path; if (view.width < NAV_NARROW) view.narrowNav = false; view.select(row.path, cx); }
     cx.stop_propagation(); cx.notify();
     return;

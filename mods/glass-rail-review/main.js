@@ -19,7 +19,7 @@ import { scopeOf, diffCommits, scopeList, pickListed, openScope, chosenBase, cha
 import { openLit } from "./list.js";
 import { openScopePage, scopeMenu, scopeSub, baseList, openBase, pickBase, baseMenu } from "./scope-header.js";
 import { fileTree, navHead, openTo, showGroup } from "./files.js";
-import { groupTabs } from "./groups.js";
+import { groupTabs, reviewGroups } from "./groups.js";
 import { loadingState, emptyState, errorBar } from "./panel-states.js";
 import { navStacked, navToggle, withNav, navOpen, navShown } from "./nav-column.js";
 import { setReviewed, headerPress, diffView, hbars, foldMenu } from "./diff.js";
@@ -421,7 +421,7 @@ export default class ReviewPanel extends View {
 
   toggleFull(file, cx) { return toggleFull(this, file, cx); }
 
-  group() { return this.review?.groups.find(g => g.key === this.groupKey) ?? null; }
+  group() { return this.review && reviewGroups(this.review, this.workspace).find(g => g.key === this.groupKey); }
 
   headerPress(file, x, cx) { return headerPress(this, file, x, cx); }
 
@@ -465,7 +465,8 @@ export default class ReviewPanel extends View {
   sideMax(side) { return Math.max(0, this.sideWidth[side] - (side === 2 ? this.view : this.view / 2)); }
 
   select(path, cx, { scroll = true } = {}) {
-    const owner = this.review.groups.find(g => groupFiles(g).includes(path));
+    const active = this.group();
+    const owner = active && groupFiles(active).includes(path) ? active : this.review.groups.find(g => groupFiles(g).includes(path));
     if (owner && owner.key !== this.groupKey) { this.groupKey = owner.key; this.version++; }
     this.current = path; this.pickedAt = Date.now();
     openTo(this, path);

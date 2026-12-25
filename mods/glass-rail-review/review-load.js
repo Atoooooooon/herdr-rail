@@ -1,7 +1,8 @@
 import { theme } from "herdr";
 import { review } from "./daemon.js";
 import { clipRows } from "./rows.js";
-import { TREE } from "./files.js";
+import { reviewGroups } from "./groups.js";
+import { resetTreePosition } from "./files.js";
 import { pathEntries, sortEntries } from "./file-tree.js";
 import { pref } from "./controls.js";
 
@@ -279,7 +280,9 @@ export function applyReview(view, r) {
   // A read that says what the one shown does changes nothing: the list isn't rebuilt, and its files stay the ones marks change.
   const said = (x) => JSON.stringify([x.key, x.title, x.base, x.head, x.commits, x.source, x.groups, x.analysis,
     x.files.map(f => [f.path, f.sha, f.reviewed, f.changed, Boolean(f.hunks)])]);
-  if (view.review && !view.switching && said(r) === said(view.review)) return;
+  const groups = reviewGroups(r, view.workspace);
+  const validGroup = groups.some(g => g.key === view.groupKey);
+  if (view.review && !view.switching && (validGroup || !groups.length) && said(r) === said(view.review)) return;
   for (const path of view.full.keys()) if (old.get(path)?.sha !== r.files.find(file => file.path === path)?.sha) dropFull(view, path);
   const switched = view.switching;
   if (switched) { view.forget(); view.settling = null; }
@@ -289,7 +292,12 @@ export function applyReview(view, r) {
   if (view.page === view.base) view.baseCommits = r.commits;
   // Another list - another page or worktree, a read after a failed one, an analysis's groups - starts at its top: the
   // scroll handle keeps the old list's place. forget() leaves no group, so every one of them comes through here.
-  if (!r.groups.some(g => g.key === view.groupKey)) { view.groupKey = r.groups[0]?.key ?? null; view.scroll.scroll_to_item(0); view.treeOf = null; view.scrollTop = { ...view.scrollTop, [TREE]: 0 }; }
+  if (!validGroup) {
+    view.groupKey = groups[0]?.key ?? null;
+    view.scroll.scroll_to_item(0);
+    view.treeOf = null;
+    resetTreePosition(view);
+  }
   view.version++;
 }
 

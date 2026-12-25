@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { groupFiles } from "./rows.js";
 import { branchLabel, selectedWorktrees } from "./worktrees.js";
 import { treeRow, treeRows, pathEntries, sortEntries } from "./file-tree.js";
 import { tip } from "./tip.js";
@@ -10,20 +11,25 @@ const MOD = "mods/glass-rail-review";
 
 // Keep discovery separate from the visible Changes list. A comparison only
 // replaces the active repository's worktree, never the other repositories.
-function workspaceChanges(tree, root, review, worktree) {
+function workspaceChanges(tree, root, review, worktree, groupKey) {
+  const group = review?.groups?.length > 1 && review.groups.find(g => g.key === groupKey);
+  const paths = group && new Set(groupFiles(group));
   const changes = [];
   for (const repo of selectedWorktrees(tree).repos) {
-    const files = repo.root === root && review && !worktree ? review.files : repo.files;
+    if (paths && repo.root !== root) continue;
+    const source = repo.root === root && review && !worktree ? review.files : repo.files;
+    const files = paths ? source.filter(f => paths.has(f.path)) : source;
     if (files.length || repo.error) changes.push({ repo, files });
   }
   return changes;
 }
 
-export function workspaceRows(tree, root, review, worktree) {
+export function workspaceRows(tree, root, review, worktree, groupKey) {
   const rows = [];
-  for (const { repo, files } of workspaceChanges(tree, root, review, worktree)) {
+  for (const owner of workspaceChanges(tree, root, review, worktree, groupKey)) {
+    const { repo, files } = owner;
     const open = !tree.closed.has(repo.root) && files.length > 0;
-    rows.push({ repo, path: repo.root, name: repo.root.split("/").at(-1), depth: 0, dir: true, open, count: files.length });
+    rows.push({ repo, owner, path: repo.root, name: repo.root.split("/").at(-1), depth: 0, dir: true, open, count: files.length });
     if (!open) continue;
     const key = path => repo.root + "/" + path;
     const kids = tree.folders ? pathEntries(files.map(({ path }) => ({ path }))) : null;
@@ -32,7 +38,7 @@ export function workspaceRows(tree, root, review, worktree) {
     const statuses = new Map(files.map(f => [f.path, f.status]));
     for (const item of entries) {
       const real = item.path;
-      rows.push({ ...item, path: key(real), real, repo, depth: item.depth + 1, status: statuses.get(real),
+      rows.push({ ...item, path: key(real), chain: item.chain?.map(key), real, repo, owner, depth: item.depth + 1, status: statuses.get(real),
         folder: kids ? "" : real.split("/").slice(-4, -1).join("/") });
     }
   }
@@ -50,9 +56,9 @@ export function treeFoldAction(tree, rows) {
     } };
 }
 
-export function workspaceHead(view, t) {
+export function workspaceHead(view, t, rows) {
   const tree = view.workspace;
-  const changes = workspaceChanges(tree, view.root, view.review, view.page === "/worktree");
+  const changes = rows.filter(row => !row.real).map(row => row.owner);
   const count = changes.reduce((n, r) => n + r.files.length, 0);
   const tool = (id, label, options) => tip(view, t, id, label, ghostButton(view, t, id, { label, ...options }), { below: true });
   const canGroup = changes.some(r => r.files.some(f => f.path.includes("/")));

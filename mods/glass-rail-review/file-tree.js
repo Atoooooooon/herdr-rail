@@ -26,6 +26,7 @@ export function sortEntries(entries) {
  * The tree as rows, top to bottom. `childrenOf(folder)` gives a folder's entries in order ({ name, dir, path? } and anything
  * else, kept on the row; "" is the top); `isOpen(path)` whether a folder shows them. An open folder holding just one
  * folder is one row with it, `a / b / c`, as Pierre flattens them: the row is the last's (its path, its open), `top` the first's.
+ * Keep the merged paths together so a single toggle can update every level.
  * An entry with `flat: false` (a Review group) is never joined to another.
  */
 export function treeRows(childrenOf, isOpen, flattenClosed = false) {
@@ -34,12 +35,14 @@ export function treeRows(childrenOf, isOpen, flattenClosed = false) {
     for (const e of childrenOf(rel)) {
       const top = e.path ?? (rel ? `${rel}/${e.name}` : e.name);
       let path = top, name = e.name, last = e, opened = isOpen(top);
+      let chain;
       for (let kids; last.dir && last.flat !== false && (isOpen(path) || flattenClosed) && (kids = childrenOf(path)).length === 1 && kids[0].dir && kids[0].flat !== false;) {
         last = kids[0]; name += ` / ${last.name}`; path = last.path ?? `${path}/${last.name}`;
+        (chain ??= [top]).push(path);
         opened = opened && isOpen(path);
       }
       const open = Boolean(e.dir) && opened;
-      out.push({ ...last, path, top, name, depth, open, parents });
+      out.push({ ...last, path, top, name, depth, open, parents, chain });
       if (open) walk(path, depth + 1, [...parents, path]);
     }
   };

@@ -5,6 +5,26 @@ import { LU, zoom, isLight, diffStats, FADED } from "./controls.js";
 import { hoverKept } from "./tip.js";
 import { tint } from "./button.js";
 
+// Categories belong to the active review. The overview keeps every selected
+// repository reachable without assigning other checkouts to this review's groups.
+export const ALL_CHANGES = "@workspace/all";
+const catalogs = new WeakMap();
+
+export function reviewGroups(review, workspace) {
+  const groups = review.groups;
+  if (!workspace || groups.length < 2) return groups;
+  if (!catalogs.has(review)) {
+    const notes = Object.create(null);
+    for (const group of groups) for (const part of [group, ...group.children]) {
+      for (const [path, entries] of Object.entries(part.notes ?? {})) (notes[path] ??= []).push(...entries);
+    }
+    const all = { key: ALL_CHANGES, label: "All", category: "other", children: [],
+      files: review.files.map(f => f.path), missing: [], notes };
+    catalogs.set(review, [all, ...groups]);
+  }
+  return catalogs.get(review);
+}
+
 // The app's category icons (Lucide here, for one icon set across the layout; the app's are Phosphor duotone, in its own shapes) and hues (Tailwind's 300 on dark, 800 on light), by category.
 const CATEGORY = {
   ui: ["drafting-compass", "#f9a8d4", "#9d174d"], api: ["plug-zap", "#93c5fd", "#1e40af"], core: ["code", "#c4b5fd", "#5b21b6"],
@@ -49,14 +69,14 @@ export function donut(t, value) {
 
 /**
  * As pulls.review's DiffGroupNav: the groups as one row of tabs across the page under its toolbar, sideways scrolled rather
- * than wrapped. Picking one shows it alone, in the diff and the tree, where its subgroups are. A lone group has no row.
+ * than wrapped. Categories filter both the diff and tree. A lone group has no row.
  */
 export function groupTabs(view, t, pick) {
-  const groups = view.review.groups;
+  const groups = reviewGroups(view.review, view.workspace);
   if (groups.length < 2) return null;
   // Counted once per read or mark: a draw runs on any live change in Herdr, and a review runs to thousands of files.
-  if (view.tabStats?.review !== view.review || view.tabStats.marks !== view.marks) {
-    view.tabStats = { review: view.review, marks: view.marks, stats: new Map(groups.map(g => [g.key, groupStats(view, g)])) };
+  if (view.tabStats?.groups !== groups || view.tabStats.marks !== view.marks) {
+    view.tabStats = { groups, marks: view.marks, stats: new Map(view.review.groups.map(g => [g.key, groupStats(view, g)])) };
   }
   // Upstream's DiffGroupNavItem in T3's tokens: two lines, the name over its counts, 8 by 2 in, 6 apart, radius 8, no outline
   // and no coloured foot; the row 12 in, on the toolbar's line, unruled as T3's subheaders in the panel. The group shown is lit
@@ -74,9 +94,10 @@ export function groupTabs(view, t, pick) {
             .child(categoryIcon(t, g.category, active || view.hovered === id).size(14))
             .child(g.label)
             .when(critical, el => el.child(criticalMark(t, 14))))
-          .child(h_flex().items_center().text_size(11).font_normal()
+          .child(g.key === ALL_CHANGES ? div().text_size(11).font_normal().text_color(t.dim).child("Overview")
+            : h_flex().items_center().text_size(11).font_normal()
             .child(diffStats(t, stats.added, stats.deleted))
             .child(div().id(`${id}-count`).text_color(t.dim).child(`${stats.added || stats.deleted ? "・" : ""}${stats.count} ${stats.count === 1 ? "file" : "files"}`))))
-        .when(stats.progress !== 0, el => el.child(donut(t, stats.progress)));
+        .when(Boolean(stats?.progress), el => el.child(donut(t, stats.progress)));
     })));
 }

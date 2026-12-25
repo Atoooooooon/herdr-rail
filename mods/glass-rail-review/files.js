@@ -20,7 +20,7 @@ export const TREE = "review-files";
 
 // The column's head, as T3's diff file tree's: `Files` and how many, then Collapse all / Expand all.
 export function navHead(view, t) {
-  if (view.workspace) return workspaceHead(view, t);
+  if (view.workspace) return workspaceHead(view, t, treeOf(view));
   treeOf(view);
   // The group shown's, as the tree lists them.
   const g = view.group(), count = g ? groupFiles(g).length + g.missing.length + g.children.reduce((n, c) => n + c.missing.length, 0) : 0;
@@ -82,10 +82,10 @@ export function fileTree(view, t) {
         .on_click((_e, cx) => { view.focusPath = null; pickGroup(view, row, cx); });
     }
     if (row.dir) {
-      const owner = row.repo ? (row.repo.root === view.root ? view.review : null) : row.owner;
+      const owner = row.repo && row.repo.root !== view.root ? null : row.owner;
       const files = owner ? (underFolders(view, owner).get(row.real) ?? []).map(path => view.fileAt(path)).filter(Boolean) : [];
       return pathRow(row, `tree-d-${row.path}`, { focused, guides, leading: files.length ? checkbox(`tree-dcheck-${row.path}`, files, row.name) : div().size(16) })
-        .on_click((_e, cx) => { view.focusPath = null; toggleDir(view, row.path, cx); });
+        .on_click((_e, cx) => { view.focusPath = null; toggleDir(view, row, cx); });
     }
     // A removed file has no box: its slot stays, so the icons line up.
     if (row.missing) return pathRow(row, `tree-m-${row.path}`, { focused, guides, dim: true, struck: true, leading: div().size(16).flex_none() }, true);
@@ -136,18 +136,20 @@ function reviewEntries(top) {
 export function treeOf(view) {
   const tree = view.workspace;
   if (tree) {
-    if (!tree.rows || tree.review !== view.review || tree.root !== view.root) {
+    if (!tree.rows || tree.review !== view.review || tree.root !== view.root || tree.groupKey !== view.groupKey || tree.page !== view.page) {
       tree.under = null;
       tree.review = view.review;
       tree.root = view.root;
-      tree.rows = workspaceRows(tree, view.root, view.review, view.page === "/worktree");
+      tree.groupKey = view.groupKey;
+      tree.page = view.page;
+      tree.rows = workspaceRows(tree, view.root, view.review, view.page === "/worktree", view.groupKey);
     }
     return tree.rows;
   }
   if (view.treeOf?.review !== view.review || view.treeOf.group !== view.groupKey || view.treeOf.closed !== view.dirsMoved) {
     const kids = reviewEntries(view.group());
     view.treeOf = { review: view.review, group: view.groupKey, closed: view.dirsMoved, dirs: [...kids.keys()].filter(Boolean),
-      rows: treeRows(rel => kids.get(rel) ?? [], path => isOpen(view, path)) };
+      rows: treeRows(rel => kids.get(rel) ?? [], path => isOpen(view, path), true) };
   }
   return view.treeOf.rows;
 }
@@ -183,19 +185,20 @@ export function selectedPath(view) {
 
 export function pickWorkspace(view, row, cx) {
   if (row.repo.error) return;
-  if (row.dir && row.count !== 0) return toggleDir(view, row.path, cx);
+  if (row.dir && row.count !== 0) return toggleDir(view, row, cx);
   if (row.repo.root === view.root && view.review && row.real && view.fileAt(row.real)) return view.select(row.real, cx);
   view.chooseRepo(row.repo.root, row.real, cx);
 }
 
-export function toggleDir(view, path, cx) {
-  if (view.workspace) {
-    const tree = view.workspace;
-    if (tree.closed.has(path)) tree.closed.delete(path); else tree.closed.add(path);
-    tree.rows = null;
-    return cx.notify();
+export function toggleDir(view, row, cx) {
+  const tree = view.workspace;
+  for (const path of row.chain ?? [row.path]) {
+    if (tree) {
+      if (row.open) tree.closed.add(path);
+      else tree.closed.delete(path);
+    } else setOpen(view, path, !row.open);
   }
-  setOpen(view, path, !isOpen(view, path));
+  if (tree) tree.rows = null;
   cx.notify();
 }
 
@@ -207,9 +210,20 @@ export function pickGroup(view, row, cx) {
   cx.notify();
 }
 
-/** The groups list's row: that group shown, the diff and the tree from their tops. */
+export function resetTreePosition(view) {
+  view.focusPath = null;
+  view.revealedCurrent = null;
+  const tree = view.workspace ?? view;
+  tree.scrollTop = { ...tree.scrollTop, [TREE]: 0 };
+}
+
 export function showGroup(view, key, cx) {
-  if (key !== view.groupKey) { view.groupKey = key; view.version++; view.scrollTop = { ...view.scrollTop, [TREE]: 0 }; view.scrollToTop(0, cx); }
+  if (key !== view.groupKey) {
+    view.groupKey = key;
+    view.version++;
+    resetTreePosition(view);
+    view.scrollToTop(0, cx);
+  }
   cx.notify();
 }
 
